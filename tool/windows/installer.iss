@@ -12,6 +12,8 @@
 #define BuildDir "build\windows\x64\runner\Release"
 
 [Setup]
+; The script lives in tool\windows; every path below is relative to the repo root.
+SourceDir=..\..
 AppId={{7F1B9C42-5A11-4C3E-9C6B-2E8A41D5B7A1}
 AppName={#AppName}
 AppVersion={#AppVersion}
