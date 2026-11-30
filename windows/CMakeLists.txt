@@ -44,6 +44,10 @@ if(MSVC)
   # published plugins (audioplayers_windows, permission_handler_windows) still
   # include it through C++/WinRT generated headers.
   add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+  # Some plugins hardcode /W4 /WX in their own CMakeLists (clipboard does), so
+  # the shared settings function cannot relax them. Silence the diagnostics
+  # newer MSVC releases added to code those plugins predate.
+  add_compile_options(/wd4189)
 endif()
 
 # Compilation settings that should be applied to most targets.
