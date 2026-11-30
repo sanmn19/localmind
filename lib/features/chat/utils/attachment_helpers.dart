@@ -22,15 +22,23 @@ class AttachmentHelpers {
 
   static const supportedDocumentExtensions = [..._textExtensions, 'pdf'];
 
+  /// The last path segment, accepting both separators.
+  ///
+  /// Attachment paths arrive from file pickers, saved messages and restored
+  /// backups, so they mix `\` and `/` even on one platform; splitting on
+  /// [Platform.pathSeparator] alone silently drops the file name for the other
+  /// form and the attachment with it.
+  static String fileNameOf(String path) {
+    final separator = path.lastIndexOf(RegExp(r'[/\\]'));
+    return separator == -1 ? path : path.substring(separator + 1);
+  }
+
   static String extensionOf(String path) {
-    final name = path.split(Platform.pathSeparator).last;
+    final name = fileNameOf(path);
     final dot = name.lastIndexOf('.');
     if (dot <= 0 || dot == name.length - 1) return '';
     return name.substring(dot + 1).toLowerCase();
   }
-
-  static String fileNameOf(String path) =>
-      path.split(Platform.pathSeparator).last;
 
   static bool isImagePath(String path) =>
       _imageExtensions.contains(extensionOf(path));

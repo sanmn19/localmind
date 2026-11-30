@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/features/skills/data/skills_store.dart';
 
@@ -361,7 +363,7 @@ Body line two.''');
       final store = SkillsStore(host);
 
       await store.add(entry);
-      final file = File('${temp.path}/skills/on_disk.md');
+      final file = File(p.join(temp.path, 'skills', 'on_disk.md'));
       expect(file.existsSync(), isTrue);
 
       final loaded = await store.refresh();

@@ -269,6 +269,10 @@ void main() {
       final repo = await _repository(worker, sessionMaxIdle: Duration.zero);
 
       await repo.listMessages();
+      // `sessionMaxIdle: Duration.zero` expires on any measurable idleness;
+      // a fast machine can run both calls inside one clock tick, so let time
+      // actually pass before the second one.
+      await Future<void>.delayed(const Duration(milliseconds: 5));
       await repo.listMessages();
 
       expect(worker.connects, hasLength(2));

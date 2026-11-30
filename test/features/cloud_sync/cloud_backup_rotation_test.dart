@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/features/cloud_sync/data/models/cloud_sync_models.dart';
 import 'package:localmind/features/cloud_sync/data/storage/cloud_sync_storage.dart';
@@ -128,7 +130,7 @@ void main() {
           ..sort((a, b) => a.path.compareTo(b.path));
     expect(localFiles, hasLength(3));
     expect(storage.objects.keys, hasLength(3));
-    expect(localFiles.map((file) => file.path.split('/').last).toList(), [
+    expect(localFiles.map((file) => p.basename(file.path)).toList(), [
       '2026-10-19T02-00-00-000Z.enc',
       '2026-10-19T03-00-00-000Z.enc',
       '2026-10-19T04-00-00-000Z.enc',

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:localmind/core/logger/app_logger.dart';
 import 'package:localmind/core/providers/storage_providers.dart';
@@ -207,14 +208,14 @@ void main() {
       // The card-side decode of the shipped envelope consumes everything:
       final bootstrap = bootstrapFromMap(handed['bootstrap'])!;
       expect(bootstrap.requestId, isNotEmpty);
-      expect(bootstrap.storeDir, '/docs/localmind_objectbox');
+      expect(bootstrap.storeDir, p.join('/docs', 'localmind_objectbox'));
       expect(bootstrap.conversationId, 'ask-local-conv');
       expect(bootstrap.modelId, 'model-x');
       expect(bootstrap.server.id, 'srv-1');
       expect(bootstrap.settingsJson, isNotEmpty);
       expect(
         bootstrap.attachmentsDirPath,
-        '/docs/attachments',
+        p.join('/docs', 'attachments'),
       );
       expect(bootstrap.appDirPath, '/docs');
       expect(
@@ -279,7 +280,7 @@ void main() {
         'null optional paths, degraded defaults stay usable', () {
       final legacy = bootstrapFromMap(<String, Object?>{
         'requestId': 'req-old',
-        'storeDir': '/docs/localmind_objectbox',
+        'storeDir': p.join('/docs', 'localmind_objectbox'),
         'modelId': 'model-x',
         'server': <String, Object?>{
           'id': 'srv-1',
