@@ -6,15 +6,22 @@ project(runner LANGUAGES CXX)
 # work.
 #
 # Any new source files that you add to the application should be added here.
-add_executable(${BINARY_NAME} WIN32
+set(RUNNER_SOURCES
   "flutter_window.cpp"
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
-  $<$<BOOL:${MSVC}>:"runner.exe.manifest">
 )
+
+# The side-by-side manifest is an MSBuild input; MinGW has no use for it and
+# CMake would treat it as a source file.
+if(MSVC)
+  list(APPEND RUNNER_SOURCES "runner.exe.manifest")
+endif()
+
+add_executable(${BINARY_NAME} WIN32 ${RUNNER_SOURCES})
 
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
