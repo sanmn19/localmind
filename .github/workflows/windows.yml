@@ -84,7 +84,9 @@ jobs:
           choco install wixtoolset --yes --no-progress
           $wix = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
           $release = "build\windows\x64\runner\Release"
-          & "$wix\heat.exe" dir $release -cg AppFiles -dr INSTALLFOLDER -gg -srd -sfrag -out files.wxs
+          # -var var.SourceDir makes the harvested paths resolvable at link time;
+          # without it light.exe cannot find the files relative to its cwd.
+          & "$wix\heat.exe" dir $release -cg AppFiles -dr INSTALLFOLDER -gg -srd -sfrag -var var.SourceDir -out files.wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @'
           <?xml version="1.0" encoding="UTF-8"?>
@@ -105,18 +107,21 @@ jobs:
             </Product>
           </Wix>
           '@ | Set-Content product.wxs
-          & "$wix\candle.exe" -dVersion="${{ steps.version.outputs.version }}" product.wxs files.wxs
+          & "$wix\candle.exe" -dVersion="${{ steps.version.outputs.version }}" -dSourceDir="$release" product.wxs files.wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$wix\light.exe" -ext WixUIExtension -o "dist\LocalMind-${{ steps.version.outputs.version }}-x64.msi" product.wixobj files.wixobj
 
       - uses: actions/upload-artifact@v4
+        # Upload whatever exists even if a packaging step failed, so a good
+        # build is never thrown away.
+        if: always()
         with:
           name: localmind-windows-x64
           path: |
             dist/LocalMind-*-windows-x64-portable.zip
             dist/LocalMind-Setup-*.exe
             dist/*.msi
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
