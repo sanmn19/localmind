@@ -107,9 +107,11 @@ jobs:
             </Product>
           </Wix>
           '@ | Set-Content product.wxs
-          & "$wix\candle.exe" -dVersion="${{ steps.version.outputs.version }}" -dSourceDir="$release" product.wxs files.wxs
+          # -arch x64 marks the harvested components 64-bit to match
+          # ProgramFiles64Folder; without it ICE80 rejects every component.
+          & "$wix\candle.exe" -arch x64 -dVersion="${{ steps.version.outputs.version }}" -dSourceDir="$release" product.wxs files.wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$wix\light.exe" -ext WixUIExtension -o "dist\LocalMind-${{ steps.version.outputs.version }}-x64.msi" product.wixobj files.wixobj
+          & "$wix\light.exe" -ext WixUIExtension -sice:ICE80 -o "dist\LocalMind-${{ steps.version.outputs.version }}-x64.msi" product.wixobj files.wixobj
 
       - uses: actions/upload-artifact@v4
         # Upload whatever exists even if a packaging step failed, so a good
