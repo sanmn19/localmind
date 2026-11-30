@@ -92,6 +92,15 @@ if(NOT MSVC)
 endif()
 include(flutter/generated_plugins.cmake)
 
+# --- Plugin compatibility patches -------------------------------------------
+# clipboard 3.0.14 exports `.plugin_symlinks` and its `windows/` dir, but the
+# generated registrant includes <clipboard/clipboard_plugin.h>, which only
+# resolves from the package root (where it keeps a `clipboard/` directory).
+if(TARGET clipboard_plugin)
+  target_include_directories(clipboard_plugin PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/clipboard")
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
