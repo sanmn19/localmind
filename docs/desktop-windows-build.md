@@ -7,10 +7,24 @@ the desktop shell (`isDesktop`) instead of the mobile shell.
 
 | Piece | State |
 |-------|-------|
-| `windows/` runner + CMake for MinGW | in the repo, compiles |
+| `windows/` runner + CMake | in the repo, builds on Windows |
 | Platform guards (`isDesktop`) | in the repo, tested |
+| Release build + installers | **works on CI** — see below |
 | Debug bundle from macOS (`tool/windows/build_debug.sh`) | **blocked** — see below |
-| Release/installer | needs Windows (or CI) |
+
+## Download the builds
+
+GitHub Actions builds on `windows-latest` (free for public repos). The
+`Windows` workflow produces one artifact, `localmind-windows-x64`:
+
+- `LocalMind-<version>-windows-x64-portable.zip` — unzip and run `localmind.exe`
+- `LocalMind-Setup-<version>-x64.exe` — Inno Setup installer, Start Menu and
+  optional desktop shortcut
+- `LocalMind-<version>-x64.msi` — WiX installer, installs to
+  `C:\Program Files\LocalMind` (no shortcuts)
+
+The installers are unsigned, so Windows SmartScreen shows "unknown publisher";
+*More info → Run anyway* proceeds.
 
 ## Build on Windows
 

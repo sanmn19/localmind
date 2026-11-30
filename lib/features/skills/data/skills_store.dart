@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 /// One named markdown skill: a unique name, a one-line description and the
 /// markdown body — indexed in chat context by name/description, loaded on
 /// demand through the `skills.read` tool.
@@ -90,7 +92,7 @@ class DirectorySkillFileHost implements SkillFileHost {
   }
 
   File _fileFor(Directory dir, String name) =>
-      File('${dir.path}/$name$_skillExtension');
+      File(p.join(dir.path, '$name$_skillExtension'));
 
   @override
   Future<List<String>> list() async {
@@ -99,9 +101,9 @@ class DirectorySkillFileHost implements SkillFileHost {
     await for (final entity in dir.list()) {
       if (entity is! File) continue;
       if (!entity.path.endsWith(_skillExtension)) continue;
-      final path = entity.path;
-      final slash = path.lastIndexOf('/');
-      final base = slash >= 0 ? path.substring(slash + 1) : path;
+      // p.basename handles both separators: splitting on '/' alone returned
+      // the whole path on Windows, which then got joined again on read.
+      final base = p.basename(entity.path);
       names.add(base.substring(0, base.length - _skillExtension.length));
     }
     names.sort();
