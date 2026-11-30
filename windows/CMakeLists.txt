@@ -39,6 +39,13 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+if(MSVC)
+  # MSVC 14.5x hard-errors on <experimental/coroutine> unless silenced. Several
+  # published plugins (audioplayers_windows, permission_handler_windows) still
+  # include it through C++/WinRT generated headers.
+  add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+endif()
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
@@ -47,7 +54,9 @@ add_definitions(-DUNICODE -D_UNICODE)
 function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
   if(MSVC)
-    target_compile_options(${TARGET} PRIVATE /W4 /WX /wd"4100")
+    # No /WX: this function also covers third-party plugin sources, and newer
+    # MSVC releases add warnings those plugins predate (C4189 in clipboard).
+    target_compile_options(${TARGET} PRIVATE /W4 /wd"4100" /wd4189)
     target_compile_options(${TARGET} PRIVATE /EHsc)
   else()
     # MinGW cross-build (macOS host). Warnings stay soft: plugin sources are
