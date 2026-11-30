@@ -390,7 +390,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     // macOS runs one native window with an in-app window manager. Every other
     // platform keeps the router-driven shell.
-    if (isMacDesktop) {
+    if (isDesktop) {
       return DesktopHost(
         initialRoute: location,
         sidebar: const SidebarWidget(),

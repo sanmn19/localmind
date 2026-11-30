@@ -110,7 +110,7 @@ class CloudSyncController extends Notifier<CloudSyncStatus> {
       _retryTimer?.cancel();
     });
     final config = _local.loadConfig();
-    if (config?.enabled == true && isMacDesktop) {
+    if (config?.enabled == true && isDesktop) {
       startPeriodicPull();
     }
     return CloudSyncStatus(
@@ -199,7 +199,7 @@ class CloudSyncController extends Notifier<CloudSyncStatus> {
       );
       await syncNow(rethrowErrors: true);
       if (!ref.mounted) return;
-      if (isMacDesktop) startPeriodicPull();
+      if (isDesktop) startPeriodicPull();
     } catch (error) {
       if (ref.mounted) {
         state = state.copyWith(

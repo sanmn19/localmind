@@ -11,9 +11,16 @@ bool get _isAndroid =>
 
 bool get _isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
-/// The macOS desktop build. The only Apple desktop target.
+/// The macOS desktop build.
 bool get isMacDesktop =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
+/// The Windows desktop build.
+bool get isWindowsDesktop =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+/// A desktop build: one native window with the in-app tab workspace.
+bool get isDesktop => isMacDesktop || isWindowsDesktop;
 
 /// The Apple platforms that share TCC permission prompts.
 bool get isAppleDesktop => isMacDesktop || _isIOS;

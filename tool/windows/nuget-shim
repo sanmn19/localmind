@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# A tiny `nuget` stand-in for cross-building Windows Flutter plugins on macOS.
+#
+# Several plugins run `nuget install <package>` at configure time to fetch
+# header-only Windows libraries (WIL, CppWinRT). nuget.exe is a Windows binary,
+# but the packages themselves are plain zip archives, so this shim downloads and
+# extracts them the same way.
+#
+# The plugins then reference `*.targets` files from those packages as link
+# inputs, which only means anything to MSBuild. An empty `ar` archive is written
+# in their place so GNU ld accepts the path and ignores it; the headers are
+# picked up through the include paths added in windows/CMakeLists.txt.
+set -euo pipefail
+
+package=""
+version=""
+output="."
+skip_dir_name=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    install) shift ;;
+    -Version|--version) version="$2"; shift 2 ;;
+    -OutputDirectory|--outputDirectory) output="$2"; shift 2 ;;
+    -ExcludeVersion|--excludeVersion) skip_dir_name=1; shift ;;
+    -*) shift ;;
+    *) package="$1"; shift ;;
+  esac
+done
+
+if [ -z "$package" ]; then
+  echo "nuget-shim: no package id given" >&2
+  exit 2
+fi
+
+lower="$(printf '%s' "$package" | tr '[:upper:]' '[:lower:]')"
+if [ -z "$version" ]; then
+  version="$(curl -fsSL "https://api.nuget.org/v3-flatcontainer/$lower/index.json" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["versions"][-1])')"
+fi
+
+dest="$output/$package"
+if [ ! -d "$dest" ]; then
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "$tmp/p.nupkg" \
+    "https://api.nuget.org/v3-flatcontainer/$lower/$version/$lower.$version.nupkg"
+  mkdir -p "$dest"
+  unzip -oq "$tmp/p.nupkg" -d "$dest"
+  rm -rf "$tmp"
+fi
+
+# MSBuild import files are not linker inputs; neutralise them for GNU ld.
+find "$dest" -name '*.targets' -type f | while read -r f; do
+  printf '!<arch>\n' > "$f"
+done
+
+echo "nuget-shim: $package $version -> $dest" >&2

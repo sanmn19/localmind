@@ -51,12 +51,12 @@ class ObjectBoxStore {
     return _instance = ObjectBoxStore.fromStore(store);
   }
 
-  /// macOS keeps the store in Application Support: it is inside the sandbox
-  /// container and free of the Documents TCC prompt, which denies ObjectBox's
-  /// memory-mapped data file on macOS 26. Mobile keeps Documents so the store
-  /// stays in the user-visible app data it already used.
+  /// Desktop keeps the store in Application Support: on macOS it is inside the
+  /// sandbox container and free of the Documents TCC prompt, which denies
+  /// ObjectBox's memory-mapped data file on macOS 26. Mobile keeps Documents so
+  /// the store stays in the user-visible app data it already used.
   static Future<Directory> _baseDirectory() async {
-    if (isMacDesktop) return getApplicationSupportDirectory();
+    if (isDesktop) return getApplicationSupportDirectory();
     return getApplicationDocumentsDirectory();
   }
 
