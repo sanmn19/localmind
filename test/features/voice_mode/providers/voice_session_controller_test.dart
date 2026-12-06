@@ -125,6 +125,35 @@ void main() {
     );
 
     test(
+      'interrupt from a synchronous error listener re-arms after a wake timeout',
+      () async {
+        final harness = _harness(
+          wakeTimeout: const Duration(milliseconds: 50),
+          restartable: false,
+        );
+        await harness.controller.start();
+        var interrupted = false;
+        final listener = harness.controller.snapshots.listen((snapshot) {
+          if (snapshot.phase == VoiceSessionPhase.error && !interrupted) {
+            interrupted = true;
+            unawaited(harness.controller.interrupt());
+          }
+        });
+        addTearDown(listener.cancel);
+
+        harness.engine.emit(const WakeDetected());
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        await _pump();
+
+        expect(interrupted, isTrue);
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+        expect(harness.snapshot.error, isNull);
+        expect(harness.audio.startCalls, 1);
+        expect(harness.audio.stopCalls, 0);
+      },
+    );
+
+    test(
       'interrupt during thinking cancels the turn and ignores late deltas',
       () async {
         final harness = _harness();
@@ -281,6 +310,23 @@ void main() {
       expect(harness.snapshot.phase, VoiceSessionPhase.error);
     });
 
+    test(
+      'an event-style engine load failure keeps its error message',
+      () async {
+        final harness = _harness();
+        harness.engine.startError = const VoiceEngineError(
+          'failed to load models',
+        );
+
+        await harness.controller.start();
+        await _pump();
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.error);
+        expect(harness.snapshot.error, contains('failed to load models'));
+        await expectLater(harness.controller.start(), throwsStateError);
+      },
+    );
+
     test('a failed start cannot be retried on the same controller', () async {
       final harness = _harness();
       harness.engine.failStart = StateError('no models');
@@ -330,6 +376,39 @@ void main() {
       expect(harness.audio.startCalls, 1);
       expect(harness.audio.stopCalls, 1);
     });
+
+    test(
+      'a terminal error after a wake timeout stops audio and blocks re-arm',
+      () async {
+        final harness = _harness(
+          wakeTimeout: const Duration(milliseconds: 50),
+          restartable: false,
+        );
+        await harness.controller.start();
+        harness.engine.emit(const WakeDetected());
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.error);
+        expect(harness.audio.stopCalls, 0);
+
+        harness.engine.emit(const VoiceEngineError('model died'));
+        await _pump();
+
+        // The terminal error upgrades the restartable timeout.
+        expect(harness.snapshot.phase, VoiceSessionPhase.error);
+        expect(harness.snapshot.error, contains('model died'));
+        expect(harness.audio.stopCalls, 1);
+
+        await harness.controller.interrupt();
+        expect(harness.snapshot.phase, VoiceSessionPhase.error);
+        expect(harness.audio.startCalls, 1);
+
+        // A stop/start cycle must not resurrect the dead engine either.
+        await harness.controller.stop();
+        expect(harness.snapshot.phase, VoiceSessionPhase.off);
+        await expectLater(harness.controller.start(), throwsStateError);
+      },
+    );
 
     test('frames arriving while thinking are not accepted', () async {
       final harness = _harness();
@@ -510,6 +589,7 @@ class _FakeVoiceEngine implements VoiceEngine {
   var startCalls = 0;
   var resetCalls = 0;
   Object? failStart;
+  VoiceEngineEvent? startError;
 
   @override
   Stream<VoiceEngineEvent> get events => _events.stream;
@@ -521,6 +601,11 @@ class _FakeVoiceEngine implements VoiceEngine {
     if (failure != null) {
       failStart = null;
       throw failure;
+    }
+    final event = startError;
+    if (event != null) {
+      startError = null;
+      _events.add(event);
     }
   }
 
