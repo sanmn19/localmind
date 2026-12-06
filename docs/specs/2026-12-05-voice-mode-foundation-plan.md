@@ -22,6 +22,7 @@
 - Half-duplex in this plan: no microphone frames are processed while TTS speaks. AEC barge-in is out of scope.
 - No raw audio is persisted. Models are downloaded on demand and verified by SHA-256.
 - Follow repo style: two-space indent, `dart format`, Riverpod notifiers, named `StatelessWidget` components, HugeIcons, Cue for motion, `_test.dart` tests.
+- A feature imports only itself and `core/`, never a sibling feature. Shared tar extraction moves to `core/utils/archive_utils.dart`; voice mode must not import the TTS feature's downloader.
 
 ## Review Focus
 
@@ -38,11 +39,13 @@
 **Files:**
 - Create: `lib/features/voice_mode/data/voice_model_catalog.dart`
 - Create: `lib/features/voice_mode/data/voice_model_downloader.dart`
+- Create: `lib/core/utils/archive_utils.dart` (move `extractTarBz2` here from the TTS downloader)
+- Modify: `lib/features/tts/data/sherpa_bundle_downloader.dart`, `piper_tts_downloader.dart`, `kitten_tts_downloader.dart` (import the core helper; no behavior change)
 - Test: `test/features/voice_mode/data/voice_model_catalog_test.dart`
 - Test: `test/features/voice_mode/data/voice_model_downloader_test.dart`
 
 **Interfaces:**
-- Consumes: `archive`'s `extractTarBz2` from `lib/features/tts/data/sherpa_bundle_downloader.dart`; `cryptography`'s `Sha256`; `path_provider`.
+- Consumes: `extractTarBz2` from `lib/core/utils/archive_utils.dart`; `cryptography`'s `Sha256`; `path_provider`.
 - Produces:
   - `enum VoiceModelId { vad, keywordSpotter, streamingAsr }`
   - `class VoiceModelFile { String name; Uri url; int sizeBytes; String sha256; }`
@@ -90,15 +93,19 @@ Expected: FAIL, downloader undefined.
 
 - [ ] **Step 6: Implement the downloader**
 
-Install files into `getApplicationSupportDirectory()/voice_models/<id.name>/`. Download each file to `<file>.part`, verify `Sha256().hashStream(file.openRead())`, then rename. For an archive: download to a temp file, verify the archive SHA, `extractTarBz2`, verify each required file, then move the extracted root into place. On any error delete the whole model directory and rethrow. Progress is `bytesDone / bytesTotal`; total includes each file size.
+Install files into `getApplicationSupportDirectory()/voice_models/<id.name>/`. Download each file to `<file>.part`, verify with `final sink = Sha256().newHashSink(); ... sink.add(chunk); sink.close(); final digest = await sink.hash();`, then rename. For an archive: download to a temp file, verify the archive SHA, `extractTarBz2`, verify each required file, then move the extracted root into place. On any error delete the whole model directory and rethrow. Progress is `bytesDone / bytesTotal`; total includes each file size.
 
-- [ ] **Step 7: Run both tests and commit**
+- [ ] **Step 7: Move the shared tar helper to core and verify TTS still compiles**
+
+Move `extractTarBz2` (and its private `_extractTarBz2Sync`) to `lib/core/utils/archive_utils.dart`; update the three TTS downloaders to import it. Run `fvm flutter analyze` and any TTS downloader tests. The extraction behavior must not change.
+
+- [ ] **Step 8: Run both voice model tests and commit**
 
 Run: `fvm flutter test test/features/voice_mode/data/voice_model_catalog_test.dart test/features/voice_mode/data/voice_model_downloader_test.dart`
 Expected: PASS.
 
 ```bash
-git add lib/features/voice_mode/data/voice_model_catalog.dart lib/features/voice_mode/data/voice_model_downloader.dart test/features/voice_mode/data/
+git add lib/features/voice_mode/data/voice_model_catalog.dart lib/features/voice_mode/data/voice_model_downloader.dart lib/core/utils/archive_utils.dart lib/features/tts/data/ test/features/voice_mode/data/
 git commit -m "feat(voice): pinned on-device model catalog and downloader"
 ```
 
@@ -596,6 +603,7 @@ git commit -m "feat(voice): model manager for the local voice stack"
 
 **Files:**
 - Modify: `lib/features/voice_mode/providers/voice_session_providers.dart` (fixture override)
+- Modify: `pubspec.yaml` (add `integration_test: sdk: flutter` under `dev_dependencies`)
 - Create: `tool/voice_e2e_checklist.md`
 - Test: `integration_test/voice_loop_fixture_test.dart`
 
