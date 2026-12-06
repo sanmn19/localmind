@@ -57,10 +57,19 @@ void main() {
     await tester.pump();
 
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
     expect(find.text('Download'), findsNWidgets(2));
     expect(find.text('Downloading'), findsNWidgets(2));
     expect(find.text('Not downloaded'), findsNWidgets(2));
     expect(fake.installCalls, [VoiceModelId.vad]);
+
+    // The row offers neither a second download nor a delete while it runs: the
+    // progress button is a disabled no-op.
+    final progressButton = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('voice-model-progress-vad')),
+    );
+    expect(progressButton.onPressed, isNull);
+    expect(find.byKey(const ValueKey('voice-model-delete-vad')), findsNothing);
 
     fake.installGate!.complete();
     await tester.pumpAndSettle();
@@ -90,7 +99,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Not downloaded'), findsNWidgets(3));
-    expect(find.textContaining('network down'), findsOneWidget);
+    expect(
+      find.text('Download failed. Check your connection.'),
+      findsOneWidget,
+    );
+    // The raw exception stays in the log, not on the card.
+    expect(find.textContaining('network down'), findsNothing);
     expect(
       find.byKey(const ValueKey('voice-model-download-vad')),
       findsOneWidget,

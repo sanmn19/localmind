@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/logger/app_logger.dart';
 import '../data/voice_model_catalog.dart';
 import 'voice_session_providers.dart';
 
@@ -63,6 +64,13 @@ class VoiceModelManagerNotifier extends Notifier<VoiceModelManagerState> {
   Future<void>? _refresh;
   final Set<VoiceModelId> _busy = {};
 
+  /// Bumped whenever an install or delete starts for a model. A refresh that
+  /// began earlier uses it to drop its now-stale filesystem result instead of
+  /// resurrecting a row the user just deleted (or overwriting a fresh install).
+  final Map<VoiceModelId, int> _revisions = {};
+
+  int _revisionFor(VoiceModelId id) => _revisions[id] ?? 0;
+
   @override
   VoiceModelManagerState build() {
     // Defer the first check so the notifier is fully initialised before it
@@ -75,30 +83,45 @@ class VoiceModelManagerNotifier extends Notifier<VoiceModelManagerState> {
 
   /// Re-reads the downloader's installed flags without disturbing progress.
   ///
-  /// Concurrent callers share one check. If a download starts while the check
-  /// runs its result is dropped for that model, because the download owns the
-  /// authoritative state until it completes.
+  /// Concurrent callers share one check. Results are merged per model: a model
+  /// that is downloading, busy, or was installed/deleted while this pass ran
+  /// keeps its current value, because that operation owns the authoritative
+  /// state. `loading` is cleared on every path.
   Future<void> refresh() {
     return _refresh ??= _runRefresh().whenComplete(() => _refresh = null);
   }
 
   Future<void> _runRefresh() async {
     final downloader = ref.read(voiceModelDownloaderProvider);
-    final installed = <VoiceModelId, bool>{};
+    final checked = <VoiceModelId, bool>{};
+    final revisions = <VoiceModelId, int>{};
     for (final id in VoiceModelId.values) {
+      revisions[id] = _revisionFor(id);
       try {
-        installed[id] = await downloader.isInstalled(id);
+        checked[id] = await downloader.isInstalled(id);
       } catch (_) {
-        installed[id] = false;
+        checked[id] = false;
       }
     }
-    if (!ref.mounted || state.progress.isNotEmpty) return;
-    state = state.copyWith(installed: installed, loading: false);
+    if (!ref.mounted) return;
+
+    final merged = {...state.installed};
+    for (final entry in checked.entries) {
+      final id = entry.key;
+      if (state.progress.containsKey(id) ||
+          _busy.contains(id) ||
+          _revisionFor(id) != revisions[id]) {
+        continue;
+      }
+      merged[id] = entry.value;
+    }
+    state = state.copyWith(installed: merged, loading: false);
   }
 
   Future<void> install(VoiceModelId id) async {
     if (_busy.contains(id) || state.isDownloading(id)) return;
     _busy.add(id);
+    _revisions[id] = _revisionFor(id) + 1;
     state = state.copyWith(
       progress: {...state.progress, id: 0},
       errors: _without(state.errors, id),
@@ -129,7 +152,10 @@ class VoiceModelManagerNotifier extends Notifier<VoiceModelManagerState> {
       state = state.copyWith(
         progress: _without(state.progress, id),
         installed: {...state.installed, id: false},
-        errors: {...state.errors, id: _describe(error)},
+        errors: {
+          ...state.errors,
+          id: _errorMessage(error, 'Download failed. Check your connection.'),
+        },
       );
     } finally {
       _busy.remove(id);
@@ -139,6 +165,7 @@ class VoiceModelManagerNotifier extends Notifier<VoiceModelManagerState> {
   Future<void> delete(VoiceModelId id) async {
     if (_busy.contains(id) || state.isDownloading(id)) return;
     _busy.add(id);
+    _revisions[id] = _revisionFor(id) + 1;
     try {
       await ref.read(voiceModelDownloaderProvider).delete(id);
       if (!ref.mounted) return;
@@ -149,7 +176,12 @@ class VoiceModelManagerNotifier extends Notifier<VoiceModelManagerState> {
       ref.invalidate(voiceLoopAvailableProvider);
     } catch (error) {
       if (!ref.mounted) return;
-      state = state.copyWith(errors: {...state.errors, id: _describe(error)});
+      state = state.copyWith(
+        errors: {
+          ...state.errors,
+          id: _errorMessage(error, 'Could not delete the model. Try again.'),
+        },
+      );
     } finally {
       _busy.remove(id);
     }
@@ -159,9 +191,10 @@ class VoiceModelManagerNotifier extends Notifier<VoiceModelManagerState> {
     return {...source}..remove(key);
   }
 
-  String _describe(Object error) {
-    if (error is StateError) return error.message;
-    if (error is ArgumentError) return error.message.toString();
-    return error.toString();
+  String _errorMessage(Object error, String friendly) {
+    // Keep the detail in logs; the card only ever shows a line the user can act
+    // on rather than a stack message or an HTTP status.
+    Log.error('Voice model operation failed: $error');
+    return friendly;
   }
 }

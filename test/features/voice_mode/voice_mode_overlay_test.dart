@@ -13,6 +13,8 @@ import 'package:localmind/features/tts/providers/tts_providers.dart';
 import 'package:localmind/features/voice_mode/data/voice_audio_source.dart';
 import 'package:localmind/features/voice_mode/data/voice_chat_gateway.dart';
 import 'package:localmind/features/voice_mode/data/voice_engine.dart';
+import 'package:localmind/features/voice_mode/data/voice_model_catalog.dart';
+import 'package:localmind/features/voice_mode/data/voice_model_downloader.dart';
 import 'package:localmind/features/voice_mode/data/voice_speech_output.dart';
 import 'package:localmind/features/voice_mode/providers/voice_session_controller.dart';
 import 'package:localmind/features/voice_mode/providers/voice_session_providers.dart';
@@ -28,18 +30,21 @@ void main() {
   Future<_FakeVoiceSessionController> pumpOverlay(
     WidgetTester tester, {
     required bool available,
+    _LoopAvailability? availability,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final controller = _FakeVoiceSessionController();
+    final loop = availability ?? _LoopAvailability(available);
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
           voiceLoopSupportedProvider.overrideWithValue(true),
-          voiceLoopAvailableProvider.overrideWithValue(
-            AsyncValue.data(available),
+          voiceLoopAvailableProvider.overrideWith((ref) async => loop.value),
+          voiceModelDownloaderProvider.overrideWithValue(
+            _FakeVoiceModelDownloader(),
           ),
           voiceSessionControllerProvider.overrideWithValue(
             AsyncValue.data(controller),
@@ -97,6 +102,86 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('installing models from the prompt restarts the loop on return', (
+    tester,
+  ) async {
+    final loop = _LoopAvailability(false);
+    final controller = await pumpOverlay(
+      tester,
+      available: false,
+      availability: loop,
+    );
+
+    expect(
+      find.text('Download voice models to use hands-free mode'),
+      findsOneWidget,
+    );
+    expect(controller.startCalls, 0);
+
+    // The prompt button sits under the orb in the 600px test viewport, so drive
+    // its callback directly rather than through a possibly-clipped hit test.
+    final openButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, 'Open voice models'),
+    );
+    openButton.onPressed!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Voice models'), findsOneWidget);
+
+    // The user installs the missing models while the manager is open.
+    loop.value = true;
+
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    // Returning re-checks availability and restarts the loop instead of
+    // leaving the prompt and its inert orb behind.
+    expect(controller.startCalls, 1);
+    expect(
+      find.text('Download voice models to use hands-free mode'),
+      findsNothing,
+    );
+    expect(find.text('Say Hey LocalMind'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the loop orb retries once the models become available', (
+    tester,
+  ) async {
+    final loop = _LoopAvailability(false);
+    final controller = await pumpOverlay(
+      tester,
+      available: false,
+      availability: loop,
+    );
+
+    expect(
+      find.text('Download voice models to use hands-free mode'),
+      findsOneWidget,
+    );
+    expect(controller.startCalls, 0);
+
+    // The missing models were installed elsewhere; the orb re-checks instead of
+    // staying inert behind the prompt.
+    loop.value = true;
+    await tester.tap(find.byType(VoiceVisualizer));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    expect(controller.startCalls, 1);
+    expect(
+      find.text('Download voice models to use hands-free mode'),
+      findsNothing,
+    );
+    expect(find.text('Say Hey LocalMind'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the loop orb toggles mute while armed', (tester) async {
     final controller = await pumpOverlay(tester, available: true);
 
@@ -136,6 +221,29 @@ void main() {
     expect((stop.dy - mute.dy).abs(), lessThan(1.0));
     expect(tester.takeException(), isNull);
   });
+}
+
+/// Mutable stand-in for the availability future, so a test can model the user
+/// installing the models while the manager screen is open.
+class _LoopAvailability {
+  _LoopAvailability(this.value);
+
+  bool value;
+}
+
+/// Keeps the manager screen off the real filesystem when the prompt is opened.
+class _FakeVoiceModelDownloader extends VoiceModelDownloader {
+  @override
+  Future<bool> isInstalled(VoiceModelId id) async => false;
+
+  @override
+  Future<void> install(
+    VoiceModelId id, {
+    void Function(double progress)? onProgress,
+  }) async {}
+
+  @override
+  Future<void> delete(VoiceModelId id) async {}
 }
 
 final _readyTarget = ActiveChatTarget(

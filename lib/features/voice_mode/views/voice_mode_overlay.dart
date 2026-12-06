@@ -156,7 +156,14 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
       // - thinking/speaking: interrupt the reply and return to armed;
       // - restartable/terminal error: retry (rebuilding the controller when the
       //   terminal path already discarded it).
-      if (state.requiresModels) return;
+      if (state.requiresModels) {
+        // Re-check availability from the orb too: the models may have been
+        // installed from the prompt since this session started. Drop the cached
+        // result so startListening() really re-runs the check.
+        ref.invalidate(voiceLoopAvailableProvider);
+        unawaited(ref.read(voiceModeProvider.notifier).startListening());
+        return;
+      }
       final notifier = ref.read(voiceModeProvider.notifier);
       switch (state.phase) {
         case VoiceModePhase.idle:
@@ -817,8 +824,11 @@ class _VoiceModelDownloadPrompt extends ConsumerWidget {
       MaterialPageRoute<void>(builder: (_) => const VoiceModelsScreen()),
     );
     if (!context.mounted) return;
-    // The user may have installed the missing models; re-check the loop.
+    // The user may have installed the missing models. Re-check and restart the
+    // loop; startListening() clears `requiresModels` when everything is there,
+    // or re-shows this prompt when it is not.
     ref.invalidate(voiceLoopAvailableProvider);
+    unawaited(ref.read(voiceModeProvider.notifier).startListening());
   }
 
   @override
