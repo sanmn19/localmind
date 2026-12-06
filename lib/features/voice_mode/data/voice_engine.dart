@@ -42,6 +42,10 @@ class TranscriptPartial extends VoiceEngineEvent {
 }
 
 /// The streaming recognizer finished an utterance.
+///
+/// [text] is ready to send: the engine strips a leading wake phrase, so
+/// `y local mind what is the weather` becomes `what is the weather`. Partial
+/// events keep the raw hypothesis.
 class TranscriptFinal extends VoiceEngineEvent {
   const TranscriptFinal(this.text);
 
@@ -55,7 +59,43 @@ class VoiceEngineError extends VoiceEngineEvent {
   final String message;
 }
 
+/// Strips leading wake-phrase tokens from [transcript].
+///
+/// Returns the remaining normalized text, an empty string when the whole
+/// transcript is a wake fragment (`local mind`, `hey local`, `y local`), or
+/// `null` when it does not start with a wake token. The engine uses this to
+/// keep a wake fragment from becoming a turn, while a one-word command such as
+/// `stop` survives because it does not start with a wake token.
+///
+/// `find` is not a token: it is only suppressed as the whole wake-segment
+/// transcript (the observed pre-roll blip), not as the start of a real command
+/// such as "find the weather".
+String? stripLeadingWakeTokens(String transcript) {
+  final normalized = PhraseWakeWordDetector.normalize(transcript);
+  if (normalized.isEmpty) {
+    return '';
+  }
+  final words = normalized.split(' ');
+  var index = 0;
+  while (index < words.length && _wakeTokens.contains(words[index])) {
+    index++;
+  }
+  if (index == 0) {
+    return null;
+  }
+  return words.sublist(index).join(' ');
+}
+
+const _wakeTokens = {'hey', 'hay', 'hi', 'y', 'local', 'mind', 'localmind'};
+
 /// Runs wake detection, voice activity detection and streaming ASR.
+///
+/// The engine owns wake-phrase stripping: [TranscriptFinal.text] is the
+/// normalized remainder after a leading wake phrase (or fragment), or the
+/// heard text when none is present, so consumers can send it without editing.
+/// [TranscriptPartial] stays the raw running hypothesis. A wake-only utterance
+/// never produces a [TranscriptFinal]; the engine keeps listening for the
+/// question that follows.
 abstract class VoiceEngine {
   /// Ordered events from the engine. Broadcast; subscribe before [start] to
   /// observe model-load failures.
@@ -347,11 +387,24 @@ class _EngineRuntime {
   late final VoiceTranscriber _transcriber;
   KeywordWakeWordDetector? _kws;
 
-  /// Last 300 ms of armed audio, replayed into the ASR after a wake so the
-  /// first word is not clipped.
+  /// Last 300 ms of armed audio, the guaranteed pre-roll floor.
+  ///
+  /// The wake hand-off itself uses the longer [_armedSpeech] context below,
+  /// because the ASR cannot decode a one-word command from the phrase tail.
   final Float32List _preRoll = Float32List(_preRollSamples);
   int _preRollWrite = 0;
   int _preRollCount = 0;
+
+  /// Armed audio since the last segment ended, capped at three seconds.
+  ///
+  /// Replayed into the ASR on wake. The 300 ms ring is not enough: the
+  /// streaming model needs the onset of the wake phrase to decode a command
+  /// that runs straight into it ("Hey LocalMind, stop"). VAD detection can
+  /// lag the first word by hundreds of milliseconds, so this buffer starts at
+  /// the segment boundary instead of at VAD detection.
+  static const _maxArmedSpeechSamples = _sampleRate * 3;
+  final List<Float32List> _armedSpeech = [];
+  int _armedSpeechSamples = 0;
 
   bool _capturing = false;
   bool _speechStarted = false;
@@ -383,6 +436,7 @@ class _EngineRuntime {
     if (!_capturing) {
       if (_mode == VoiceWakeMode.keywordSpotter) {
         _pushPreRoll(samples);
+        _trackArmedSpeech(samples, segmentEnded: segment != null);
         final woke = _kws!.accept(samples, sampleRate: _sampleRate);
         if (woke) {
           _beginCapture(pendingPreRoll: true);
@@ -437,7 +491,7 @@ class _EngineRuntime {
     _wakeSegmentPending = true;
     _lastPartial = '';
     if (pendingPreRoll) {
-      _pendingPreRoll = _readPreRoll();
+      _pendingPreRoll = _readArmedSpeech() ?? _readPreRoll();
     }
     _emit(const WakeDetected());
     // The wake phrase proves an utterance started; VAD may already report it,
@@ -454,29 +508,53 @@ class _EngineRuntime {
       _emit(SpeechEnded(segment));
     }
 
-    final remainder = _phraseDetector.stripWakePhrase(text);
-    final wakeOnly = remainder != null && remainder.isEmpty;
-    // The first segment after a wake is often just the wake phrase itself:
-    // the fixtures separate "Hey LocalMind" and the question with a pause,
-    // and the ASR can emit a one-word blip for that fragment. Do not turn it
-    // into a turn; keep capturing for the question that follows.
-    final shortWakeSegment = _wakeSegmentPending && _wordCount(text) < 2;
+    final firstSegment = _wakeSegmentPending;
     _wakeSegmentPending = false;
-    if (text.trim().isEmpty || wakeOnly || shortWakeSegment) {
+    final normalized = PhraseWakeWordDetector.normalize(text);
+    if (normalized.isEmpty) {
+      // Nothing decodable; stay capturing for the next utterance.
       return;
     }
 
-    _emit(TranscriptFinal(text.trim()));
+    final String finalText;
+    if (firstSegment) {
+      // The segment that produced the wake may only contain the wake phrase
+      // or a fragment of it (the keyword spotter fires mid-phrase and its
+      // pre-roll starts at the tail). Suppress that fragment instead of
+      // turning it into a turn, but keep any real content in the same
+      // segment, including a single-word command.
+      final remainder = stripLeadingWakeTokens(text);
+      if (remainder == null) {
+        if (normalized == 'find') {
+          // Observed ASR blip for the keyword-spotter pre-roll.
+          return;
+        }
+        finalText = text.trim();
+      } else if (remainder.isEmpty) {
+        return;
+      } else {
+        finalText = remainder;
+      }
+    } else {
+      final remainder = _phraseDetector.stripWakePhrase(text);
+      if (remainder != null) {
+        if (remainder.isEmpty) {
+          // A repeated wake phrase on its own is not a turn.
+          return;
+        }
+        finalText = remainder;
+      } else {
+        finalText = text.trim();
+      }
+    }
+
+    if (finalText.isEmpty) {
+      return;
+    }
+    _emit(TranscriptFinal(finalText));
     _capturing = false;
     _clearPreRoll();
-  }
-
-  static int _wordCount(String text) {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
-      return 0;
-    }
-    return trimmed.split(RegExp(r'\s+')).length;
+    _clearArmedSpeech();
   }
 
   void reset() {
@@ -490,6 +568,7 @@ class _EngineRuntime {
     _lastPartial = '';
     _pendingPreRoll = null;
     _clearPreRoll();
+    _clearArmedSpeech();
     _vad.reset();
     _transcriber.reset();
     _kws?.reset();
@@ -526,6 +605,42 @@ class _EngineRuntime {
   void _clearPreRoll() {
     _preRollCount = 0;
     _preRollWrite = 0;
+  }
+
+  /// Accumulates armed audio since the last segment boundary for the wake
+  /// hand-off. The cap keeps memory bounded while covering the wake phrase and
+  /// a short lead-in.
+  void _trackArmedSpeech(Float32List samples, {required bool segmentEnded}) {
+    if (segmentEnded) {
+      _clearArmedSpeech();
+    }
+    final room = _maxArmedSpeechSamples - _armedSpeechSamples;
+    if (room <= 0) {
+      return;
+    }
+    final frame = samples.length <= room
+        ? Float32List.fromList(samples)
+        : Float32List.fromList(samples.sublist(0, room));
+    _armedSpeech.add(frame);
+    _armedSpeechSamples += frame.length;
+  }
+
+  Float32List? _readArmedSpeech() {
+    if (_armedSpeechSamples == 0) {
+      return null;
+    }
+    final out = Float32List(_armedSpeechSamples);
+    var offset = 0;
+    for (final frame in _armedSpeech) {
+      out.setRange(offset, offset + frame.length, frame);
+      offset += frame.length;
+    }
+    return out;
+  }
+
+  void _clearArmedSpeech() {
+    _armedSpeech.clear();
+    _armedSpeechSamples = 0;
   }
 
   void _emit(VoiceEngineEvent event) {

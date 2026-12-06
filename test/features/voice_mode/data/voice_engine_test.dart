@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:localmind/features/voice_mode/data/voice_engine.dart';
 import 'package:localmind/features/voice_mode/data/voice_engine_config.dart';
 import 'package:localmind/features/voice_mode/data/voice_model_paths.dart';
 import 'package:localmind/features/voice_mode/data/voice_wake_word.dart';
+import 'package:localmind/features/voice_mode/data/wav_reader.dart';
 
 const _modelRoot = 'test/fixtures/voice/models';
 const _vadModel = '$_modelRoot/vad/silero_vad.onnx';
@@ -42,7 +44,45 @@ final _modelsReady =
     File(_heyWav).existsSync() &&
     File(_weatherWav).existsSync();
 
+/// A test-local "Stop." clip, synthesized once at collection time.
+///
+/// The shared fixtures are never changed: the clip lives in the system temp
+/// directory and only its samples are kept. macOS `say`/`afconvert` mirror the
+/// commands in `tool/voice_fixtures.sh`.
+final Float32List? _stopSamples = _modelsReady ? _synthesizeStop() : null;
+
+final String? _stopSkip = _stopSamples == null
+    ? 'Needs macOS say/afconvert to synthesize a test-local "Stop" clip'
+    : null;
+
 void main() {
+  group('wake fragment gate', () {
+    test('treats two-word wake tails as fragments', () {
+      expect(stripLeadingWakeTokens('local mind'), '');
+      expect(stripLeadingWakeTokens('hey local'), '');
+      expect(stripLeadingWakeTokens('y local'), '');
+      expect(stripLeadingWakeTokens('hay local'), '');
+      expect(stripLeadingWakeTokens('hey local mind'), '');
+    });
+
+    test('keeps one-word commands', () {
+      expect(stripLeadingWakeTokens('stop'), isNull);
+      expect(stripLeadingWakeTokens('louder'), isNull);
+      // `find` is only special-cased as the whole wake-segment transcript.
+      expect(stripLeadingWakeTokens('find'), isNull);
+      expect(stripLeadingWakeTokens('find the weather'), isNull);
+    });
+
+    test('strips the wake phrase and keeps the remainder', () {
+      expect(stripLeadingWakeTokens('mind stop'), 'stop');
+      expect(
+        stripLeadingWakeTokens('y local mind what is the weather'),
+        'what is the weather',
+      );
+      expect(stripLeadingWakeTokens('what is the weather'), isNull);
+    });
+  });
+
   if (!_modelsReady) {
     test(
       'voice engine wakes and transcribes',
@@ -56,6 +96,25 @@ void main() {
     test(
       'wakes, transcribes and re-arms in ${mode.name} mode',
       () => _runEngineScenario(mode),
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+    test(
+      'keeps a continuous same-utterance question in ${mode.name} mode',
+      () => _runContinuousScenario(
+        mode,
+        _continuousFixtureSamples(),
+        expected: 'weather',
+      ),
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+    test(
+      'keeps a one-word continuous command in ${mode.name} mode',
+      () => _runContinuousScenario(
+        mode,
+        _continuousStopSamples(),
+        expected: 'stop',
+      ),
+      skip: _stopSkip,
       timeout: const Timeout(Duration(minutes: 3)),
     );
   }
@@ -150,6 +209,174 @@ Future<void> _replay(SherpaVoiceEngine engine) async {
   final silence = Float32List(_frameSamples);
   for (var i = 0; i < 100; i++) {
     engine.accept(silence);
+  }
+}
+
+/// One unbroken utterance: the wake phrase runs straight into [expected].
+Future<void> _runContinuousScenario(
+  VoiceWakeMode mode,
+  Float32List samples, {
+  required String expected,
+}) async {
+  final engine = SherpaVoiceEngine(
+    config: _config(mode),
+    nativeLibraryPath: _nativeLibraryDir(),
+  );
+  addTearDown(engine.dispose);
+
+  final events = <VoiceEngineEvent>[];
+  final errors = <String>[];
+  final finalCompleter = Completer<String>();
+  final subscription = engine.events.listen((event) {
+    events.add(event);
+    switch (event) {
+      case VoiceEngineError(:final message):
+        errors.add(message);
+      case TranscriptFinal(:final text):
+        if (!finalCompleter.isCompleted) {
+          finalCompleter.complete(text);
+        }
+      default:
+        break;
+    }
+  });
+  addTearDown(subscription.cancel);
+
+  await engine.start();
+  _feedSamples(engine, samples);
+
+  final text = await finalCompleter.future.timeout(const Duration(seconds: 90));
+  expect(errors, isEmpty, reason: 'the engine reported an error');
+  final normalized = text.toLowerCase().trim();
+  expect(
+    normalized,
+    contains(expected),
+    reason: 'the continuous command was swallowed',
+  );
+  // The engine owns stripping, including the keyword-spotter pre-roll tail;
+  // no wake token should reach the final transcript.
+  expect(normalized, isNot(contains('local')));
+  expect(normalized, isNot(contains('mind')));
+
+  final wakeIndex = events.indexWhere((event) => event is WakeDetected);
+  final speechIndex = events.indexWhere((event) => event is SpeechStarted);
+  final finalIndex = events.indexWhere(
+    (event) =>
+        event is TranscriptFinal && event.text.toLowerCase().contains(expected),
+  );
+  expect(wakeIndex, greaterThanOrEqualTo(0));
+  expect(speechIndex, greaterThan(wakeIndex));
+  expect(finalIndex, greaterThan(speechIndex));
+}
+
+/// Feeds [samples] in 20 ms frames, then 2 s of silence for the endpoint.
+void _feedSamples(SherpaVoiceEngine engine, Float32List samples) {
+  for (var start = 0; start < samples.length; start += _frameSamples) {
+    engine.accept(
+      Float32List.sublistView(
+        samples,
+        start,
+        math.min(start + _frameSamples, samples.length),
+      ),
+    );
+  }
+  final silence = Float32List(_frameSamples);
+  for (var i = 0; i < 100; i++) {
+    engine.accept(silence);
+  }
+}
+
+/// "Hey LocalMind" followed immediately by the weather question.
+Float32List _continuousFixtureSamples() {
+  final hey = readWav16kMono(File(_heyWav).readAsBytesSync()).samples;
+  // Trim the weather clip's lead-in so no VAD-detectable pause separates the
+  // wake phrase from the question.
+  final weather = _trimSilence(
+    readWav16kMono(File(_weatherWav).readAsBytesSync()).samples,
+  );
+  return _concat(hey, weather);
+}
+
+/// "Hey LocalMind" followed immediately by a one-word "Stop".
+Float32List _continuousStopSamples() {
+  final hey = readWav16kMono(File(_heyWav).readAsBytesSync()).samples;
+  return _concat(hey, _stopSamples!);
+}
+
+Float32List _concat(Float32List first, Float32List second) {
+  final out = Float32List(first.length + second.length);
+  out.setAll(0, first);
+  out.setAll(first.length, second);
+  return out;
+}
+
+/// Removes leading and trailing silence, keeping ~40 ms of context.
+Float32List _trimSilence(Float32List samples) {
+  var first = 0;
+  while (first < samples.length && samples[first].abs() < 0.005) {
+    first++;
+  }
+  if (first == samples.length) {
+    return samples;
+  }
+  first = math.max(0, first - _frameSamples * 2);
+
+  var last = samples.length - 1;
+  while (last > first && samples[last].abs() < 0.005) {
+    last--;
+  }
+  last = math.min(samples.length - 1, last + _frameSamples * 2);
+  return Float32List.sublistView(samples, first, last + 1);
+}
+
+/// Synthesizes a test-local "Stop." clip with the same tools as the fixture
+/// script. Returns null when the tools are unavailable.
+Float32List? _synthesizeStop() {
+  if (!Platform.isMacOS) {
+    return null;
+  }
+  final say = File('/usr/bin/say');
+  final afconvert = File('/usr/bin/afconvert');
+  if (!say.existsSync() || !afconvert.existsSync()) {
+    return null;
+  }
+
+  final tempDir = Directory.systemTemp.createTempSync('voice_engine_stop_');
+  try {
+    final aiff = '${tempDir.path}/stop.aiff';
+    final wav = '${tempDir.path}/stop.wav';
+    final synth = Process.runSync(say.path, [
+      '-v',
+      'Samantha',
+      '-o',
+      aiff,
+      '[[slnc 100]]Stop.',
+    ]);
+    if (synth.exitCode != 0) {
+      return null;
+    }
+    final convert = Process.runSync(afconvert.path, [
+      '-f',
+      'WAVE',
+      '-d',
+      'LEI16@16000',
+      '-c',
+      '1',
+      aiff,
+      wav,
+    ]);
+    if (convert.exitCode != 0 || !File(wav).existsSync()) {
+      return null;
+    }
+    return _trimSilence(readWav16kMono(File(wav).readAsBytesSync()).samples);
+  } on Object {
+    return null;
+  } finally {
+    try {
+      tempDir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Best-effort cleanup of the temp clip.
+    }
   }
 }
 
