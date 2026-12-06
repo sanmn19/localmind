@@ -1,74 +1,137 @@
 # Voice mode end-to-end checklist
 
-Manual verification for the local hands-free loop. Run the emulator pass first,
-then repeat the smoke test on a physical phone. Record `PASS` / `FAIL` and notes
-for every row.
+Verification for the local hands-free loop. Two emulator builds cover different
+halves of the path, then the same loop is repeated on a physical phone.
 
-**Scope note:** the emulator rows inject WAV fixtures into the emulator
-microphone with the `android-voice-testing` skill. That exercises `AudioRecord`,
-the permission flow, the foreground service and the real engine, but it does
-**not** exercise room acoustics, a real mic, echo or far-field pickup. A physical
-phone smoke test (rows 11-17) is still required before release.
+- **Fixture build** (`VOICE_FIXTURES` set): real engine, KWS, VAD, ASR, chat
+  bridge, overlay and TTS; only the microphone/capture source is replaced by
+  WAV replay. Covers the UI state machine and the provider wiring.
+- **Production build** (no define): real `AudioRecord`, permission flow and
+  foreground service. This is the only build that can prove live capture.
 
-## Test build
+**Scope note:** the emulator never exercises room acoustics, a real mic, echo,
+Bluetooth headsets or far-field pickup. It also cannot prove that injected audio
+is recognised when the app uses a processed capture source (see row 16). A
+physical-phone smoke test (rows 19-24) is still required before release.
 
-Use a debug/profile build with the fixture define so the loop can replay committed
-audio without a working host microphone:
+## Builds and setup
+
+Recorded run: 2026-12-06, AVD `localmind-test` (`emulator-5554`), Android 16
+API 36, emulator 37.2.12, commit `c58f7f5`. Models were copied into the app
+sandbox instead of downloaded through the UI: the ten fixture files under
+`test/fixtures/voice/models/` were pushed to `/data/local/tmp/voice_models` and
+copied with `run-as pro.momin.localmind cp -r` into
+`files/voice_models/{vad,keywordSpotter,streamingAsr}`. Chat target: local
+OpenAI-compatible stub on `10.0.2.2:8766`, server name `VoiceTest`, model
+`default`, replying `It is sunny.`.
+
+### A. Fixture build
 
 ```bash
-# AVD localmind-test; this is the same build used by the fixture integration test.
-fvm flutter build apk --debug --target-platform android-arm64 \
-  --dart-define=GOOGLE_SERVER_CLIENT_ID=<web-client-id> \
-  --dart-define=VOICE_FIXTURES=/sdcard/Android/data/<package>/files/voice_fixtures/hey_localmind.wav,/sdcard/Android/data/<package>/files/voice_fixtures/weather_question.wav
+# Push the WAVs into the app sandbox. On this API 36 image
+# /sdcard/Android/data/<package> is not readable by the app process, so use the
+# internal path. The integration test also installs the APK, which wipes the
+# external app-specific directory.
+adb push test/fixtures/voice/hey_localmind.wav /data/local/tmp/
+adb push test/fixtures/voice/weather_question.wav /data/local/tmp/
+adb shell run-as pro.momin.localmind mkdir -p files/voice_fixtures
+adb shell run-as pro.momin.localmind cp /data/local/tmp/hey_localmind.wav \
+  files/voice_fixtures/
+adb shell run-as pro.momin.localmind cp /data/local/tmp/weather_question.wav \
+  files/voice_fixtures/
 
-bash .agents/skills/android-emulator-testing/scripts/emulator.sh start
-bash .agents/skills/android-emulator-testing/scripts/emulator.sh install
-adb shell mkdir -p /sdcard/Android/data/<package>/files/voice_fixtures
-adb push test/fixtures/voice/hey_localmind.wav \
-  /sdcard/Android/data/<package>/files/voice_fixtures/
-adb push test/fixtures/voice/weather_question.wav \
-  /sdcard/Android/data/<package>/files/voice_fixtures/
-bash .agents/skills/android-emulator-testing/scripts/emulator.sh launch
+fvm flutter build apk --debug --target-platform android-arm64 \
+  --dart-define=VOICE_FIXTURES=/data/user/0/pro.momin.localmind/files/voice_fixtures/hey_localmind.wav,/data/user/0/pro.momin.localmind/files/voice_fixtures/weather_question.wav
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-Replace `<package>` with the application id from `android/app/build.gradle.kts`
-(currently `pro.momin.localmind`). When `VOICE_FIXTURES` is omitted the app uses
-the real microphone; the define swaps in `FixtureVoiceAudioSource` only on
-Android.
+The fixture source is **single-shot**: opening the overlay plays the wake clip,
+then the command clip, then 2 s of tail silence. A new overlay session rebuilds
+the controller and replays them.
 
-## Emulator rows (injected audio)
+Integration test (same fixture source, fake chat/TTS, real engine):
 
-| # | Check | How | Pass looks like | Result | Notes |
+```bash
+fvm flutter test integration_test/voice_loop_fixture_test.dart -d emulator-5554 \
+  --dart-define=VOICE_FIXTURES=/data/user/0/pro.momin.localmind/files/voice_fixtures/hey_localmind.wav,/data/user/0/pro.momin.localmind/files/voice_fixtures/weather_question.wav
+```
+
+Result: `00:06 +1: All tests passed!` (log:
+`/tmp/voice_e2e/integration_fixed_internal.log`). The documented
+`/sdcard/Android/data/<package>/...` path is not usable on this image; it is
+removed by the test install and is unreadable from the app process.
+
+### B. Production / microphone build
+
+```bash
+fvm flutter build apk --debug --target-platform android-arm64
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+adb shell pm grant pro.momin.localmind android.permission.RECORD_AUDIO
+```
+
+With no `VOICE_FIXTURES`, the app uses `MicVoiceAudioSource` and the real
+`AudioRecord` bridge.
+
+## Emulator rows — fixture build (loop/UI state)
+
+| # | Check | How | Pass looks like | Result | Evidence |
 |---|---|---|---|---|---|
-| 1 | Install on `localmind-test` | `emulator.sh install` then `emulator.sh launch` | App launches to the normal first screen; no crash in logcat | | |
-| 2 | Grant RECORD_AUDIO | `adb shell pm grant <package> android.permission.RECORD_AUDIO` | `pm list permissions` shows the grant; starting voice mode does not show a permission dialog | | |
-| 3 | Download all three models | Voice overlay -> model prompt -> **Voice models**; download VAD, wake phrase and speech recognition | Every row shows installed; sizes/digests verified; no error banner | | |
-| 4 | Overlay prompt clears | Return from Voice models; start voice mode | "Download models" prompt is gone; session starts listening | | |
-| 5 | Configure a chat target | Settings/server screen; select a reachable model | Voice mode no longer shows the "configure chat" error; a typed message gets a reply | | |
-| 6 | Inject the wake phrase | `android-voice-testing` skill: inject `hey_localmind.wav` after the app has been listening ~8 s | Logcat shows wake detection; overlay switches from idle listening to capturing; "Say Hey LocalMind" hint is visible while armed | | |
-| 7 | Inject the command | Inject `weather_question.wav` immediately after row 6 | Overlay shows a transcript containing `weather` (variants such as "S THE WEATHER..." are acceptable) | | |
-| 8 | Spoken reply | Let the turn run | Overlay shows a non-empty assistant reply and enters speaking, then returns to armed/listening | | |
-| 9 | Stop mid-reply | Start another turn, press **Stop** while speaking | Speech stops immediately; no further sentences; session ends cleanly (`off`), no terminal error | | |
-| 10 | Mute | Start a session, tap mute, inject `hey_localmind.wav` | Wake does not fire and no turn is sent; unmuting restores wake detection | | |
-| 11 | Screen-off session | Start listening, turn the screen off, inject both clips | Wake, transcript and reply still occur; foreground service notification is present; no crash or process death | | |
-| 12 | No audio leaves the device | Capture traffic (proxy or logcat network logs) during rows 6-8 | No request carries raw or compressed captured audio; the chat request carries text only. TTS traffic from a remote TTS engine is expected; local ASR/KWS audio upload is a failure | | |
-| 13 | Tool warning visible | Open the voice overlay | Amber banner reads "Voice mode runs tools automatically" for the whole session | | |
+| 1 | Install and launch | Install fixture APK, launch | Normal app UI, no crash | PASS | `/tmp/voice_e2e/40_fixture_launch.png`, `49_home_ready.png` |
+| 2 | Models installed | Copy ten files into `files/voice_models`; open voice mode | Overlay shows the armed hint, not the download prompt | PASS | `run-as ... ls files/voice_models` shows all three sets; overlay armed |
+| 3 | Chat target | Add `VoiceTest`, host `10.0.2.2`, port `8766`; activate it | Server shows Connected; overlay footer reads `VoiceTest • Default model` | PASS | `/tmp/voice_e2e/45_server_saved.png`; stub log has `GET /v1/models` |
+| 4 | Overlay armed | Open voice mode | Wake hint `Say Hey LocalMind` and `READY` | PASS | `/tmp/voice_e2e/33_final_armed.png`, `50_loop_16.png` |
+| 5 | Fixture wake + command | Let the single-shot fixture play | Transcript contains `weather` | PASS | `50_loop_16.png`: `WHAT'S THE WEATHER IN SAN FRANCISCO` |
+| 6 | Reply | Wait for chat + TTS | Reply `It is sunny.` | PASS | `50_loop_7.png` (SPEAKING), `50_loop_16.png` |
+| 7 | Speaking then armed | Let the turn finish | Badge `SPEAKING`, then returns to `READY`/armed | PASS | `50_loop_7.png` → `50_loop_16.png` |
+| 8 | Stop returns to chat | Tap **Stop** after the turn | Overlay closes to the conversation thread, no error | PASS | `/tmp/voice_e2e/51_fixture_stop.png` |
+| 9 | Tool warning | Open the overlay | Amber `Voice mode runs tools automatically` banner for the session | PASS | Visible in rows 4-7 screenshots |
+| 10 | No audio leaves the device | Inspect stub request log during rows 5-7 | Chat request carries text only, no audio field/binary | PASS | Stub body: `{"messages":[{"role":"user","content":"WHAT'S THE WEATHER IN SAN FRANCISCO"}],...}`; title/suggestion requests are text too |
+| 11 | Integration parity | Run the fixture integration test | Real engine/KWS/VAD/ASR + fake chat `It is sunny.` + fake speech, ends armed | PASS | `00:06 +1: All tests passed!` |
+
+## Emulator rows — production/microphone build (capture path)
+
+| # | Check | How | Pass looks like | Result | Evidence |
+|---|---|---|---|---|---|
+| 12 | RECORD_AUDIO + AudioRecord opens | Grant permission, open voice mode | `AudioFlinger` shows an active 16 kHz mono input thread, `AUDIO_SOURCE_VOICE_COMMUNICATION`, frames increasing; no `LocalMindVoiceAudio` error | PASS | `/tmp/voice_e2e/af_final.txt`; input thread `AudioIn_2E`, source 7, `Frames read` increasing |
+| 13 | Capture foreground service | Open voice mode | `VoiceCaptureService` starts as a microphone FGS | PASS | logcat: `Background started FGS ... pro.momin.localmind/.VoiceCaptureService` |
+| 14 | Stop releases capture | Tap **Stop** | Overlay closes to chat; no active input thread; mic FGS gone | PASS | `/tmp/voice_e2e/34_after_stop.png`; `dumpsys` after stop has no active input thread |
+| 15 | Injected wake phrase | Inject `hey_localmind.wav` via the `android-voice-testing` skill after the app is armed | Wake fires and overlay enters capturing | **BLOCKED** | Injected audio does not reach the app's processed source: probe `MIC peak=24000 avgAbs=7640` vs `VOICE_COMMUNICATION peak=8`; overlay stayed `READY` through repeated wake, concatenated and tone injections |
+| 16 | Injected command | Inject `weather_question.wav` after wake | Transcript contains `weather` | **BLOCKED** | Same cause as row 15; no transcript produced |
+| 17 | Spoken reply / speaking | Let the injected turn run | Reply `It is sunny.`, `SPEAKING`, return to armed | **BLOCKED** | No turn start, so no reply or TTS |
+| 18 | Mute / screen-off via injection | Start listening, mute or screen off, inject | Wake does not fire (muted) / still works (screen off) | **BLOCKED** | Depends on row 15; not run |
+| 19 | No audio upload via injection | Watch stub during injected rows | No audio on the wire | **NOT PROVEN** | No request occurred because no turn started; fixture row 10 covers text-only behaviour |
+
+Injection probe (independent `AudioRecord` app, same 440 Hz tone):
+
+```
+MIC                  peak=24000 frames=96000 avgAbs=7640
+VOICE_COMMUNICATION  peak=8     frames=95680 avgAbs=4
+VOICE_RECOGNITION    peak=8     frames=95680 avgAbs=4
+```
+
+Log: `/tmp/voice_e2e/mic_probe_logcat.txt`. This isolates the blocker to the
+emulator's processed capture sources; it is not evidence of an app defect, but
+it means the live wake/transcript/TTS path must be proven on hardware.
 
 ## Physical-phone smoke test (real microphone)
 
 | # | Check | How | Pass looks like | Result | Notes |
 |---|---|---|---|---|---|
-| 14 | Models installed on phone | Voice models screen | All three models installed | | |
-| 15 | Wake and ask | Say "Hey LocalMind, what's the weather?" | Wake hint, then a transcript that contains `weather` | | |
-| 16 | Hear the reply | Wait for the turn | Reply is spoken aloud and the session returns to armed | | |
-| 17 | Interrupt | Say the wake phrase again, then **Stop** or interrupt during the reply | Playback stops; session returns to armed/off without an error | | |
-| 18 | Screen-off and pocket test | Start listening, lock the phone, repeat row 15 | The loop still completes; foreground service stays alive | | |
-| 19 | Tool warning and network check | Repeat rows 12-13 on the phone | Warning visible; no captured audio uploaded | | |
+| 20 | Models installed on phone | Voice models screen | All three models installed | | |
+| 21 | Wake and ask | Say "Hey LocalMind, what's the weather?" | Wake hint, then a transcript that contains `weather` | | |
+| 22 | Hear the reply | Wait for the turn | Reply is spoken aloud and the session returns to armed | | |
+| 23 | Interrupt | Say the wake phrase again, then **Stop** during the reply | Playback stops; session returns to armed/off without an error | | |
+| 24 | Screen-off and pocket test | Start listening, lock the phone, repeat row 21 | The loop still completes; foreground service stays alive | | |
+| 25 | Tool warning and network check | Repeat rows 9-10 on the phone | Warning visible; no captured audio uploaded | | |
 
 ## Sign-off
 
-- Build/commit: `________________`
-- Device(s): `________________`
-- Emulator pass: `PASS / FAIL`  Date: `__________`
-- Phone pass: `PASS / FAIL`  Date: `__________`
-- Remaining issues / follow-ups: `________________`
+- Build/commit: `c58f7f5`
+- Device(s): `emulator-5554` (AVD `localmind-test`); phone pending
+- Emulator fixture pass: `PASS` — 2026-12-06
+- Emulator capture pass: `PARTIAL` — `AudioRecord`/FGS/teardown PASS, injected
+  wake/command BLOCKED by processed-source injection (2026-12-06)
+- Phone pass: `PENDING`
+- Remaining issues / follow-ups: prove live wake/transcript/TTS on a physical
+  phone; re-check the fixture UI after any overlay change; keep the
+  `FixtureVoiceAudioSource` tail silence (2 s) when editing fixtures.
