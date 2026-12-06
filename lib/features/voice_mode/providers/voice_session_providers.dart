@@ -9,8 +9,10 @@ import '../../../core/logger/app_logger.dart';
 import '../../chat/data/models/message.dart';
 import '../../chat/providers/chat_notifier.dart';
 import '../../tts/providers/tts_providers.dart';
+import '../data/fixture_voice_audio_source.dart';
 import '../data/mic_voice_audio_source.dart';
 import '../data/tts_voice_speech_output.dart';
+import '../data/voice_audio_source.dart';
 import '../data/voice_chat_gateway.dart';
 import '../data/voice_engine.dart';
 import '../data/voice_engine_config.dart';
@@ -118,6 +120,60 @@ final voiceAudioSourceProvider = Provider<MicVoiceAudioSource>((ref) {
   return MicVoiceAudioSource();
 });
 
+/// Comma-separated WAV fixtures supplied with
+/// `--dart-define=VOICE_FIXTURES=hey_localmind.wav,weather_question.wav`.
+///
+/// Empty in every normal build; the fixture path is an explicit opt-in for
+/// emulator verification.
+const voiceFixturesDefine = String.fromEnvironment('VOICE_FIXTURES');
+
+/// Where committed WAV fixtures live, relative to the repository root.
+const voiceFixtureDirectory = 'test/fixtures/voice';
+
+/// Resolves [define] entries to absolute, existing fixture files.
+///
+/// An entry may be an absolute path (an `adb push`ed file on the emulator) or a
+/// file name under [voiceFixtureDirectory]. A missing entry is a configuration
+/// error, so it throws with the path that was tried rather than failing later
+/// inside the audio source.
+List<String> resolveVoiceFixturePaths(String define) {
+  final paths = <String>[];
+  for (final raw in define.split(',')) {
+    final entry = raw.trim();
+    if (entry.isEmpty) continue;
+
+    final direct = File(entry);
+    final candidate = direct.existsSync()
+        ? direct
+        : File(p.join(voiceFixtureDirectory, entry));
+    final resolved = p.absolute(candidate.path);
+    if (!candidate.existsSync()) {
+      throw StateError(
+        'VOICE_FIXTURES entry "$entry" was not found. Pass an absolute path '
+        'to a pushed fixture, or place the file at $resolved.',
+      );
+    }
+    paths.add(resolved);
+  }
+  if (paths.isEmpty) {
+    throw StateError(
+      'VOICE_FIXTURES is set but names no WAV fixtures. Expected a '
+      'comma-separated list such as '
+      'hey_localmind.wav,weather_question.wav.',
+    );
+  }
+  return paths;
+}
+
+/// Fixture audio override, active only on Android with a non-empty define.
+///
+/// Null keeps the microphone path untouched, which is every production build.
+final voiceFixturePathsProvider = Provider<List<String>?>((ref) {
+  if (!Platform.isAndroid) return null;
+  if (voiceFixturesDefine.trim().isEmpty) return null;
+  return resolveVoiceFixturePaths(voiceFixturesDefine);
+});
+
 /// Bridges a voice turn to the app's chat notifier.
 final voiceChatGatewayProvider = Provider<VoiceChatGateway>((ref) {
   return ChatVoiceGateway(ref);
@@ -141,7 +197,7 @@ final voiceSpeechOutputProvider = Provider<VoiceSpeechOutput>((ref) {
 /// Exposed so the provider and any retry path create the controller the same
 /// way. The caller owns the audio source, engine and controller lifetimes.
 VoiceSessionController buildVoiceSessionController({
-  required MicVoiceAudioSource audio,
+  required VoiceAudioSource audio,
   required VoiceEngine engine,
   required VoiceChatGateway chat,
   required VoiceSpeechOutput speech,
@@ -173,7 +229,7 @@ final voiceEngineFactoryProvider = Provider<VoiceEngineFactory>((ref) {
 /// speech adapters. Overridable so tests can record the controller's disposal.
 typedef VoiceSessionControllerBuilder =
     VoiceSessionController Function({
-      required MicVoiceAudioSource audio,
+      required VoiceAudioSource audio,
       required VoiceEngine engine,
       required VoiceChatGateway chat,
       required VoiceSpeechOutput speech,
@@ -195,7 +251,10 @@ final voiceSessionControllerProvider = FutureProvider<VoiceSessionController>((
 ) async {
   final paths = await ref.watch(voiceModelPathsProvider.future);
   final wakeMode = ref.watch(voiceWakeModeProvider);
-  final audio = ref.watch(voiceAudioSourceProvider);
+  final fixturePaths = ref.watch(voiceFixturePathsProvider);
+  final VoiceAudioSource audio = fixturePaths == null
+      ? ref.watch(voiceAudioSourceProvider)
+      : FixtureVoiceAudioSource(fixturePaths, realTime: true);
   final engine = ref.watch(voiceEngineFactoryProvider)(paths, wakeMode);
 
   final controller = ref.watch(voiceSessionControllerFactoryProvider)(

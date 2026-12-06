@@ -265,7 +265,7 @@ void main() {
         ),
         voiceSessionControllerFactoryProvider.overrideWithValue(
           ({
-            required MicVoiceAudioSource audio,
+            required VoiceAudioSource audio,
             required VoiceEngine engine,
             required VoiceChatGateway chat,
             required VoiceSpeechOutput speech,
