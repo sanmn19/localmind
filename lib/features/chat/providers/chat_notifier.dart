@@ -431,28 +431,27 @@ class ChatNotifier extends Notifier<ChatState> {
 
   void _startApprovalActionPoll(String approvalId) {
     _approvalActionPoll?.cancel();
-    _approvalActionPoll = Timer.periodic(
-      const Duration(milliseconds: 500),
-      (_) async {
-        final prefs = ref.read(sharedPreferencesProvider);
-        final raw = prefs.getString(toolApprovalActionKey);
-        if (raw == null) return;
-        try {
-          final map = jsonDecode(raw) as Map<String, dynamic>;
-          if (map['approvalId'] != approvalId) return;
-          await prefs.remove(toolApprovalActionKey);
-          final action = map['action'];
-          final decision = action == 'approve'
-              ? ToolApprovalDecision.once
-              : action == 'deny'
-              ? ToolApprovalDecision.deny
-              : null;
-          if (decision != null) approveToolDecision(approvalId, decision);
-        } catch (_) {
-          // Ignore malformed handoff; the dialog remains the fallback.
-        }
-      },
-    );
+    _approvalActionPoll = Timer.periodic(const Duration(milliseconds: 500), (
+      _,
+    ) async {
+      final prefs = ref.read(sharedPreferencesProvider);
+      final raw = prefs.getString(toolApprovalActionKey);
+      if (raw == null) return;
+      try {
+        final map = jsonDecode(raw) as Map<String, dynamic>;
+        if (map['approvalId'] != approvalId) return;
+        await prefs.remove(toolApprovalActionKey);
+        final action = map['action'];
+        final decision = action == 'approve'
+            ? ToolApprovalDecision.once
+            : action == 'deny'
+            ? ToolApprovalDecision.deny
+            : null;
+        if (decision != null) approveToolDecision(approvalId, decision);
+      } catch (_) {
+        // Ignore malformed handoff; the dialog remains the fallback.
+      }
+    });
   }
 
   /// Approves whichever tool approval is currently pending, regardless of the id
@@ -466,10 +465,7 @@ class ChatNotifier extends Notifier<ChatState> {
     }
   }
 
-  void approveToolDecision(
-    String approvalId,
-    ToolApprovalDecision decision,
-  ) {
+  void approveToolDecision(String approvalId, ToolApprovalDecision decision) {
     final pending = _pendingToolApproval;
     if (pending == null ||
         pending.id != approvalId ||
@@ -495,9 +491,7 @@ class ChatNotifier extends Notifier<ChatState> {
             Log.warning('Tool approval policy save failed: $error');
           }),
     );
-    unawaited(
-      ref.read(toolApprovalNotifierProvider).cancel(approvalId),
-    );
+    unawaited(ref.read(toolApprovalNotifierProvider).cancel(approvalId));
     pending.completer.complete(decision);
   }
 
@@ -1531,10 +1525,10 @@ class ChatNotifier extends Notifier<ChatState> {
     ModelInfo? selectedModel, {
     String? memoriesSection,
   }) => _assembleApiMessages(
-        selectedModel,
-        state.messages,
-        memoriesSection: memoriesSection,
-      );
+    selectedModel,
+    state.messages,
+    memoriesSection: memoriesSection,
+  );
 
   /// Retrieves the memories relevant to the latest user turn and renders the
   /// `# Memories` section. Best-effort: a failure never blocks the request.
@@ -1992,7 +1986,10 @@ class ChatNotifier extends Notifier<ChatState> {
   /// after minimizing, which silently skipped notifications. The notification id is
   /// per conversation, so different chats stack while a newer reply replaces the
   /// older one.
-  void _maybeNotifyReplyCompletion(String conversationId, Message finalMessage) {
+  void _maybeNotifyReplyCompletion(
+    String conversationId,
+    Message finalMessage,
+  ) {
     if (finalMessage.role != MessageRole.assistant ||
         finalMessage.status != MessageStatus.complete ||
         finalMessage.content.trim().isEmpty) {
@@ -2008,7 +2005,8 @@ class ChatNotifier extends Notifier<ChatState> {
         conversation.isBackground) {
       return;
     }
-    final title = conversation.title.trim().isEmpty ||
+    final title =
+        conversation.title.trim().isEmpty ||
             conversation.title.trim() == 'New Chat'
         ? 'LocalMind'
         : conversation.title.trim();
@@ -2833,7 +2831,7 @@ class ChatNotifier extends Notifier<ChatState> {
               skillsEnabled: settings.skillsEnabled,
               backgroundTasksEnabled: settings.backgroundTasksEnabled,
               notificationToolsEnabled: settings.notificationToolsEnabled,
-              voiceModeActive: ref.read(voiceModeProvider).isActive,
+              voiceModeActive: ref.read(voiceModeProvider).autoApprovesTools,
               registry: registry,
               whitelist: TerminalWhitelist(settings.toolWhitelist),
             )) {
@@ -2851,7 +2849,8 @@ class ChatNotifier extends Notifier<ChatState> {
               state = state.copyWith(pendingToolApproval: approval);
             }
             _startApprovalActionPoll(approval.id);
-            final onChat = WidgetsBinding.instance.lifecycleState ==
+            final onChat =
+                WidgetsBinding.instance.lifecycleState ==
                     AppLifecycleState.resumed &&
                 _activeConversationId == finalMessage.conversationId;
             if (!onChat) {
@@ -3132,10 +3131,7 @@ class ChatNotifier extends Notifier<ChatState> {
             assistantMessage,
             memoriesSection: memoriesSection,
           )
-        : _buildMessagesForApi(
-            selectedModel,
-            memoriesSection: memoriesSection,
-          );
+        : _buildMessagesForApi(selectedModel, memoriesSection: memoriesSection);
 
     try {
       session.resetStreamMetrics();

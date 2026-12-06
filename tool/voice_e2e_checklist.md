@@ -124,6 +124,13 @@ it means the live wake/transcript/TTS path must be proven on hardware.
 | 24 | Screen-off and pocket test | Start listening, lock the phone, repeat row 21 | The loop still completes; foreground service stays alive | | |
 | 25 | Tool warning and network check | Repeat rows 9-10 on the phone | Warning visible; no captured audio uploaded | | |
 
+## Fresh-install and backup checks
+
+| # | Check | How | Pass looks like | Result | Notes |
+|---|---|---|---|---|---|
+| 26 | Fresh-install microphone permission | Install a production APK after `pm revoke`/fresh install (no pre-granted RECORD_AUDIO), open voice mode | The OS permission dialog appears on the first session; after Allow the loop arms and captures; the session is not started before the decision | | Row 12 pre-granted the permission with `pm grant`, so this path was never exercised |
+| 27 | Auto Backup excludes voice models | On a connected device with backup enabled, run `adb shell bmgr backupnow pro.momin.localmind` after models are installed, then inspect `bmgr list transfers`/logcat and the backup size | `bmgr backupnow` succeeds; no ~62 MB `voice_models/` payload; `backup_rules.xml` / `data_extraction_rules.xml` apply (needs runtime check, not verified in code) | | Follow-up: confirm both legacy full backup and Android 12+ cloud/device-transfer exclusions |
+
 ## Sign-off
 
 - Build/commit: `c58f7f5`

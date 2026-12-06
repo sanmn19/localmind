@@ -23,8 +23,9 @@ class VoiceAudioFrame {
 /// A source of 16 kHz mono PCM16 audio, split into short frames.
 ///
 /// Implementations produce frames only while [start] has run and stop after
-/// [stop]. Later tasks add a microphone implementation; tests and desktop
-/// demos replay fixtures with `FixtureVoiceAudioSource`.
+/// [stop]. Android ships [MicVoiceAudioSource], which wraps the native 16 kHz
+/// capture bridge; tests and desktop demos replay fixtures with
+/// `FixtureVoiceAudioSource`.
 abstract class VoiceAudioSource {
   Stream<VoiceAudioFrame> get frames;
 

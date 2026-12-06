@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
 import 'package:localmind/core/providers/storage_providers.dart';
+import 'package:localmind/core/services/mic_permission_service.dart';
 import 'package:localmind/features/chat/providers/chat_notifier.dart';
 import 'package:localmind/features/chat/providers/model_selection_providers.dart';
 import 'package:localmind/features/servers/data/models/server.dart';
@@ -42,6 +43,9 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
           voiceLoopSupportedProvider.overrideWithValue(true),
+          voiceMicPermissionProvider.overrideWithValue(
+            const _GrantedMicPermission(),
+          ),
           voiceLoopAvailableProvider.overrideWith((ref) async => loop.value),
           voiceModelDownloaderProvider.overrideWithValue(
             _FakeVoiceModelDownloader(),
@@ -69,6 +73,9 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
+    // Let the idle text's AnimatedSwitcher finish so the outgoing legacy copy
+    // is not still fading out during assertions.
+    await tester.pump(const Duration(milliseconds: 400));
     return controller;
   }
 
@@ -79,6 +86,8 @@ void main() {
 
       expect(controller.startCalls, 1);
       expect(find.text('Say Hey LocalMind'), findsOneWidget);
+      expect(find.text('Listening for "Hey LocalMind"'), findsOneWidget);
+      expect(find.text('Tap to start speaking'), findsNothing);
       expect(find.text('Voice mode runs tools automatically'), findsOneWidget);
       expect(find.text('Stop'), findsOneWidget);
       expect(find.text('Mute'), findsOneWidget);
@@ -187,9 +196,13 @@ void main() {
 
     await tester.tap(find.byType(VoiceVisualizer));
     await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(controller.muted, [true]);
     expect(find.text('Unmute'), findsOneWidget);
+    expect(find.text('Microphone muted — tap to unmute'), findsOneWidget);
+    expect(find.text('Say Hey LocalMind'), findsNothing);
+    expect(find.text('Listening for "Hey LocalMind"'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -326,6 +339,19 @@ class _FakeVoiceSessionController extends VoiceSessionController {
     _snapshot = VoiceSessionSnapshot(phase: phase, isMuted: _snapshot.isMuted);
     _snapshots.add(_snapshot);
   }
+}
+
+class _GrantedMicPermission implements MicPermissionClient {
+  const _GrantedMicPermission();
+
+  @override
+  Future<bool> isGranted() async => true;
+
+  @override
+  Future<bool> isPermanentlyDenied() async => false;
+
+  @override
+  Future<bool> request() async => true;
 }
 
 class _FakeAudioSource implements VoiceAudioSource {

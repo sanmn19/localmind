@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/logger/app_logger.dart';
+import '../../../core/services/mic_permission_service.dart';
 import '../../chat/data/models/message.dart';
 import '../../chat/providers/chat_notifier.dart';
 import '../../tts/providers/tts_providers.dart';
@@ -50,6 +51,15 @@ final voiceModelDownloaderProvider = Provider<VoiceModelDownloader>((ref) {
 /// iOS and macOS keep the platform speech-recognition path. Tests override this
 /// to exercise the Android routing on the host.
 final voiceLoopSupportedProvider = Provider<bool>((ref) => Platform.isAndroid);
+
+/// Reads and requests the RECORD_AUDIO runtime permission for the loop.
+///
+/// The native capture bridge dies with a platform exception when the runtime
+/// grant is missing, so the notifier checks this before building a controller.
+/// Injected so tests can deny the permission without a device.
+final voiceMicPermissionProvider = Provider<MicPermissionClient>((ref) {
+  return const MicPermissionClientImpl();
+});
 
 /// True only when the loop can run: Android plus every local model installed.
 ///

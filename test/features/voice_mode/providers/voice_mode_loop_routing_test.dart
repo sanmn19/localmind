@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
+import 'package:localmind/core/services/mic_permission_service.dart';
 import 'package:localmind/features/chat/providers/chat_notifier.dart';
 import 'package:localmind/features/chat/providers/model_selection_providers.dart';
 import 'package:localmind/features/servers/data/models/server.dart';
 import 'package:localmind/features/stt/providers/stt_providers.dart';
+import 'package:localmind/features/stt/utils/stt_error_messages.dart';
 import 'package:localmind/features/tts/providers/tts_providers.dart';
 import 'package:localmind/features/voice_mode/data/mic_voice_audio_source.dart';
 import 'package:localmind/features/voice_mode/data/voice_audio_source.dart';
@@ -30,6 +32,7 @@ void main() {
     FutureOr<VoiceSessionController> Function(Ref ref)? controllerFactory,
     Override? availabilityOverride,
     MicVoiceAudioSource? audioSource,
+    MicPermissionClient? micPermission,
   }) {
     return ProviderContainer(
       overrides: [
@@ -39,6 +42,9 @@ void main() {
         activeChatTargetProvider.overrideWithValue(_readyTarget),
         voiceFeedbackProvider.overrideWithValue(_NoopVoiceFeedbackService()),
         voiceLoopSupportedProvider.overrideWithValue(true),
+        voiceMicPermissionProvider.overrideWithValue(
+          micPermission ?? _FakeMicPermission(granted: true),
+        ),
         availabilityOverride ??
             voiceLoopAvailableProvider.overrideWithValue(const AsyncData(true)),
         if (audioSource != null)
@@ -151,6 +157,88 @@ void main() {
       expect(controllers.first.startCalls, 0);
     },
   );
+
+  test('a denied mic permission errors before the loop starts', () async {
+    final mic = _FakeMicPermission(granted: false, permanent: true);
+    final container = buildContainer(micPermission: mic);
+    addTearDown(container.dispose);
+    final notifier = container.read(voiceModeProvider.notifier);
+
+    notifier.startSession();
+    await _flush();
+
+    final state = container.read(voiceModeProvider);
+    expect(state.phase, VoiceModePhase.error);
+    expect(state.error, micPermissionPermanentlyDeniedCode);
+    expect(state.isActive, isTrue);
+    expect(state.isLoopSession, isTrue);
+    expect(state.requiresModels, isFalse);
+    expect(mic.requestCalls, 1);
+    expect(controllers.first.startCalls, 0);
+    expect(controllers, hasLength(2), reason: 'the controller was never read');
+  });
+
+  test('a granted mic permission after the prompt starts the loop', () async {
+    final mic = _FakeMicPermission(granted: false, grantOnRequest: true);
+    final container = buildContainer(micPermission: mic);
+    addTearDown(container.dispose);
+    final first = controllers.first;
+    final notifier = container.read(voiceModeProvider.notifier);
+
+    notifier.startSession();
+    await _flush();
+
+    final state = container.read(voiceModeProvider);
+    expect(mic.requestCalls, 1);
+    expect(state.phase, VoiceModePhase.idle);
+    expect(state.error, isNull);
+    expect(first.startCalls, 1);
+  });
+
+  test('auto-approval follows the live loop and its model guard', () async {
+    expect(
+      const VoiceModeState(isActive: true).autoApprovesTools,
+      isTrue,
+      reason: 'a live session, loop or legacy, bypasses approval',
+    );
+    expect(
+      const VoiceModeState(
+        isActive: true,
+        requiresModels: true,
+      ).autoApprovesTools,
+      isFalse,
+      reason: 'the models-missing state must not bypass tool approval',
+    );
+
+    final container = buildContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(voiceModeProvider.notifier);
+    notifier.startSession();
+    await _flush();
+    expect(container.read(voiceModeProvider).autoApprovesTools, isTrue);
+
+    final ending = notifier.endSession();
+    // The flag clears synchronously, before the teardown awaits.
+    expect(container.read(voiceModeProvider).autoApprovesTools, isFalse);
+    await ending;
+  });
+
+  test('missing models also disable auto-approval', () async {
+    final container = buildContainer(
+      availabilityOverride: voiceLoopAvailableProvider.overrideWithValue(
+        const AsyncData(false),
+      ),
+    );
+    addTearDown(container.dispose);
+
+    container.read(voiceModeProvider.notifier).startSession();
+    await _flush();
+
+    final state = container.read(voiceModeProvider);
+    expect(state.requiresModels, isTrue);
+    expect(state.autoApprovesTools, isFalse);
+    expect(controllers.first.startCalls, 0);
+  });
 
   test(
     'a controller build failure invalidates the provider so retry rebuilds',
@@ -292,9 +380,9 @@ void main() {
 }
 
 Future<void> _flush() async {
-  await Future<void>.delayed(Duration.zero);
-  await Future<void>.delayed(Duration.zero);
-  await Future<void>.delayed(Duration.zero);
+  for (var i = 0; i < 8; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
 }
 
 final _readyTarget = ActiveChatTarget(
@@ -467,6 +555,32 @@ class _FakeMicAudioSource extends MicVoiceAudioSource {
   void emitError(Object error) => _errors.add(error);
 
   bool get hasListener => _errors.hasListener;
+}
+
+class _FakeMicPermission extends MicPermissionClient {
+  _FakeMicPermission({
+    required this.granted,
+    this.permanent = false,
+    this.grantOnRequest = false,
+  });
+
+  bool granted;
+  final bool permanent;
+  final bool grantOnRequest;
+  var requestCalls = 0;
+
+  @override
+  Future<bool> isGranted() async => granted;
+
+  @override
+  Future<bool> isPermanentlyDenied() async => permanent;
+
+  @override
+  Future<bool> request() async {
+    requestCalls++;
+    if (grantOnRequest) granted = true;
+    return granted;
+  }
 }
 
 class _RecordingController extends VoiceSessionController {

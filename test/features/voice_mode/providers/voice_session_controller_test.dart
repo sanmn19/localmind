@@ -96,6 +96,45 @@ void main() {
     });
 
     test(
+      'speech after the wake keeps the long utterance alive past the timeout',
+      () async {
+        final harness = _harness(wakeTimeout: const Duration(milliseconds: 50));
+        await harness.controller.start();
+        harness.engine.emit(const WakeDetected());
+        harness.engine.emit(const SpeechStarted());
+
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(
+          harness.snapshot.phase,
+          VoiceSessionPhase.capturing,
+          reason: 'the wake timer must not cap the utterance',
+        );
+
+        harness.engine.emit(const TranscriptFinal('weather'));
+        await _pump();
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.thinking);
+        expect(harness.snapshot.error, isNull);
+        expect(harness.chat.sends, ['weather']);
+      },
+    );
+
+    test('a non-empty partial also cancels the wake timeout', () async {
+      final harness = _harness(wakeTimeout: const Duration(milliseconds: 50));
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptPartial('what is the'));
+
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(harness.snapshot.phase, VoiceSessionPhase.capturing);
+
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+
+      expect(harness.chat.sends, ['weather']);
+    });
+
+    test(
       'a wake without a final errors with a retry and interrupt re-arms',
       () async {
         // Single-use source: the wake timeout must not stop it, or interrupt
@@ -278,22 +317,37 @@ void main() {
       expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
     });
 
-    test('a speech error cancels the turn and resets', () async {
-      final harness = _harness();
-      await harness.controller.start();
-      harness.engine.emit(const WakeDetected());
-      harness.engine.emit(const TranscriptFinal('weather'));
-      await _pump();
-      harness.speech.failWith = StateError('speaker unavailable');
+    test(
+      'a speech error keeps the reply and re-arms instead of ending',
+      () async {
+        final harness = _harness();
+        await harness.controller.start();
+        harness.engine.emit(const WakeDetected());
+        harness.engine.emit(const TranscriptFinal('weather'));
+        await _pump();
+        harness.speech.failWith = StateError('speaker unavailable');
 
-      harness.chat.addDelta('It is sunny.');
-      await _pump();
+        harness.chat.addDelta('It is sunny.');
+        await _pump();
 
-      expect(harness.snapshot.phase, VoiceSessionPhase.error);
-      expect(harness.snapshot.error, contains('speaker unavailable'));
-      expect(harness.chat.canceled, isTrue);
-      expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
-    });
+        // A failed speaker is not a dead microphone: keep the reply on screen and
+        // go back to listening so the next wake can try again.
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+        expect(harness.snapshot.error, isNull);
+        expect(harness.snapshot.reply, contains('It is sunny.'));
+        expect(harness.chat.canceled, isTrue);
+        expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+        expect(harness.audio.stopCalls, 0);
+
+        // The controller is still usable, not terminal.
+        harness.engine.emit(const WakeDetected());
+        harness.engine.emit(const TranscriptFinal('time'));
+        await _pump();
+
+        expect(harness.chat.sends, ['weather', 'time']);
+        expect(harness.snapshot.phase, VoiceSessionPhase.thinking);
+      },
+    );
 
     test('an engine start failure surfaces as an error', () async {
       final harness = _harness();

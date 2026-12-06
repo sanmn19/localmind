@@ -165,6 +165,11 @@ String? segmentTurnText(
     return remainder.isEmpty ? null : remainder;
   }
 
+  // A pause can finalise a later segment that holds only wake tokens
+  // (`LOCAL MIND`, `MIND`). Like the first segment, it is not a turn: keep
+  // capturing so the command in the next segment is not dropped.
+  if (isWakeOnlyFragment(transcript)) return null;
+
   final remainder = detector.stripWakePhraseText(transcript);
   if (remainder != null) {
     // A repeated wake phrase on its own is not a turn.

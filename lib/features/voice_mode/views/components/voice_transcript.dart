@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../l10n/app_localizations.dart';
 import '../../../stt/utils/stt_error_messages.dart';
@@ -15,12 +16,22 @@ class VoiceTranscript extends ConsumerStatefulWidget {
   final String response;
   final String? error;
 
+  /// True when the transcript belongs to the hands-free loop. The loop waits
+  /// for its wake phrase, so its idle copy must never ask for a tap.
+  final bool isLoop;
+
+  /// True while the loop drops microphone frames. The idle copy mirrors the
+  /// orb's muted state instead of inviting speech.
+  final bool isMuted;
+
   const VoiceTranscript({
     super.key,
     required this.phase,
     required this.transcript,
     required this.response,
     this.error,
+    this.isLoop = false,
+    this.isMuted = false,
   });
 
   @override
@@ -273,8 +284,12 @@ class _VoiceTranscriptState extends ConsumerState<VoiceTranscript> {
         final response = widget.response.trim();
         if (transcript.isEmpty && response.isEmpty) {
           return Text(
-            'Tap to start speaking',
-            key: const ValueKey('idle'),
+            _idleText(),
+            key: ValueKey(
+              widget.isLoop
+                  ? (widget.isMuted ? 'idle-muted' : 'idle-loop')
+                  : 'idle',
+            ),
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w400,
@@ -296,18 +311,39 @@ class _VoiceTranscriptState extends ConsumerState<VoiceTranscript> {
         final errorText = (widget.error != null && widget.error!.isNotEmpty)
             ? sttErrorMessage(AppLocalizations.of(context), widget.error!)
             : 'No speech recognized. Tap to try again.';
-        return Text(
-          errorText,
-          key: ValueKey('error-${errorText.hashCode}'),
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-            color: const Color(0xFFEF4444).withValues(alpha: 0.95),
-            height: 1.4,
-          ),
-          textAlign: TextAlign.center,
+        final showSettings = widget.error == micPermissionPermanentlyDeniedCode;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              errorText,
+              key: ValueKey('error-${errorText.hashCode}'),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFFEF4444).withValues(alpha: 0.95),
+                height: 1.4,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (showSettings)
+              TextButton(
+                key: const ValueKey('open-app-settings'),
+                onPressed: openAppSettings,
+                child: const Text('Open settings'),
+              ),
+          ],
         );
     }
+  }
+
+  /// Idle copy for the current path. The loop listens for its wake phrase; the
+  /// legacy platform path asks for a tap.
+  String _idleText() {
+    if (!widget.isLoop) return 'Tap to start speaking';
+    return widget.isMuted
+        ? 'Microphone muted — tap to unmute'
+        : 'Listening for "Hey LocalMind"';
   }
 }
 

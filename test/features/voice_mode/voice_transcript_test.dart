@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
 import 'package:localmind/features/tts/providers/tts_providers.dart';
+import 'package:localmind/features/stt/utils/stt_error_messages.dart';
 import 'package:localmind/features/voice_mode/providers/voice_mode_provider.dart';
 import 'package:localmind/features/voice_mode/views/components/voice_transcript.dart';
 
@@ -49,6 +50,96 @@ void main() {
     const state = TtsState(spokenCharOffset: 12);
 
     expect(state.copyWith(resetProgress: true).spokenCharOffset, -1);
+  });
+
+  testWidgets('the loop idle copy waits for the wake phrase', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ttsProvider.overrideWith(() => _StubTtsNotifier(const TtsState())),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: VoiceTranscript(
+              phase: VoiceModePhase.idle,
+              transcript: '',
+              response: '',
+              isLoop: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Listening for "Hey LocalMind"'), findsOneWidget);
+    expect(find.text('Tap to start speaking'), findsNothing);
+  });
+
+  testWidgets('the legacy idle copy still asks for a tap', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ttsProvider.overrideWith(() => _StubTtsNotifier(const TtsState())),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: VoiceTranscript(
+              phase: VoiceModePhase.idle,
+              transcript: '',
+              response: '',
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Tap to start speaking'), findsOneWidget);
+  });
+
+  testWidgets('a permanent denial offers the OS settings jump', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ttsProvider.overrideWith(() => _StubTtsNotifier(const TtsState())),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: VoiceTranscript(
+              phase: VoiceModePhase.error,
+              transcript: '',
+              response: '',
+              error: micPermissionPermanentlyDeniedCode,
+              isLoop: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Open settings'), findsOneWidget);
+  });
+
+  testWidgets('a plain denial keeps the settings jump hidden', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ttsProvider.overrideWith(() => _StubTtsNotifier(const TtsState())),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: VoiceTranscript(
+              phase: VoiceModePhase.error,
+              transcript: '',
+              response: '',
+              error: micPermissionDeniedCode,
+              isLoop: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Open settings'), findsNothing);
   });
 
   testWidgets('auto-scrolls to keep a later spoken word visible', (

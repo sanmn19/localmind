@@ -147,6 +147,21 @@ void main() {
         ),
         isNull,
       );
+      // A later pause can also finalise only wake tokens. `MIND` has no full
+      // phrase to strip, so without the fragment guard it would be sent as a
+      // spurious turn.
+      expect(
+        segmentTurnText('LOCAL MIND', firstSegment: false, detector: detector),
+        isNull,
+      );
+      expect(
+        segmentTurnText('MIND', firstSegment: false, detector: detector),
+        isNull,
+      );
+      expect(
+        segmentTurnText('stop', firstSegment: false, detector: detector),
+        'stop',
+      );
       expect(
         segmentTurnText(
           'Y LOCAL MIND STOP',

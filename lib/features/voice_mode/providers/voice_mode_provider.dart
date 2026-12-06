@@ -24,8 +24,9 @@ enum VoiceModePhase {
   /// User speech captured; the composed message is being sent.
   processing,
 
-  /// Transitional: retained for palette rendering compatibility; voice mode
-  /// no longer speaks inline by itself.
+  /// Transitional: retained for palette rendering compatibility. The local
+  /// loop speaks through its session controller; the legacy platform path
+  /// hands the message to the chat without speaking inline.
   speaking,
 
   /// The message was handed to the chat. The overlay closes and the user
@@ -77,6 +78,14 @@ class VoiceModeState {
     this.isLoopSession = false,
     this.requiresModels = false,
   });
+
+  /// True while a live session can bypass the tool-approval dialog.
+  ///
+  /// The overlay's tool warning must use the same condition, so a session that
+  /// stopped auto-approving (e.g. the models-missing state) also stops claiming
+  /// that tools run automatically. Legacy iOS/macOS sessions keep
+  /// `requiresModels == false` and therefore keep their auto-approval.
+  bool get autoApprovesTools => isActive && !requiresModels;
 
   VoiceModeState copyWith({
     bool? isActive,
@@ -130,6 +139,46 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
   StreamSubscription<Object>? _audioErrorSubscription;
 
   bool get _loopSupported => ref.read(voiceLoopSupportedProvider);
+
+  /// Ensures RECORD_AUDIO is granted before the loop opens the microphone.
+  ///
+  /// Returns true when capture may proceed. A denied request sets the overlay's
+  /// error (permanent denial is distinguished so the view can offer the OS
+  /// settings jump) and returns false. A broken permission channel is not
+  /// fatal: the native bridge still reports its own failure, so the check is
+  /// skipped and the old flow continues.
+  Future<bool> _ensureLoopMicPermission() async {
+    final client = ref.read(voiceMicPermissionProvider);
+    bool granted;
+    try {
+      granted = await client.isGranted();
+      if (!granted) granted = await client.request();
+    } catch (error) {
+      Log.error('Voice loop mic permission check failed: $error');
+      return true;
+    }
+    if (granted) return true;
+
+    var code = micPermissionDeniedCode;
+    try {
+      if (await client.isPermanentlyDenied()) {
+        code = micPermissionPermanentlyDeniedCode;
+      }
+    } catch (error) {
+      Log.warning('Voice loop permanent-denial check failed: $error');
+    }
+    if (!_active || !ref.mounted) return false;
+    state = state.copyWith(
+      isActive: true,
+      phase: VoiceModePhase.error,
+      isLoopSession: true,
+      requiresModels: false,
+      error: code,
+      micLevel: 0,
+    );
+    ref.read(voiceFeedbackProvider).playDisconnected();
+    return false;
+  }
 
   @override
   VoiceModeState build() {
@@ -410,6 +459,12 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     final wasLoop = _loopSession;
     _active = false;
     _loopSession = false;
+    // Clear the active flag synchronously, before any teardown await: chat tool
+    // approvals read it on every call, so a session that is closing must stop
+    // auto-approving immediately, not once audio is released.
+    if (ref.mounted) {
+      state = state.copyWith(isActive: false);
+    }
     _loopAttempt++;
     _listenAttempt++;
     _isSendingTranscript = false;
@@ -479,6 +534,9 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     }
     if (!_active || !ref.mounted) return;
 
+    if (!await _ensureLoopMicPermission()) return;
+    if (!_active || !ref.mounted) return;
+
     final bool available;
     try {
       available = await ref.read(voiceLoopAvailableProvider.future);
@@ -520,6 +578,9 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
   Future<void> _startLoopListening() async {
     if (!_active || !ref.mounted) return;
     _loopSession = true;
+
+    if (!await _ensureLoopMicPermission()) return;
+    if (!_active || !ref.mounted) return;
 
     // A retry (orb tap, programmatic startListening) must re-check availability
     // instead of trusting a cached result from before the models were removed.

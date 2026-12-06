@@ -268,9 +268,10 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
     final showWakeHint =
         isLoop &&
         state.isActive &&
+        !state.isMuted &&
         state.phase == VoiceModePhase.idle &&
         !state.requiresModels;
-    final showToolWarning = isLoop && state.isActive && !state.requiresModels;
+    final showToolWarning = state.autoApprovesTools;
     final showModelPrompt = isLoop && state.requiresModels;
     final activeModelSupportsVision =
         ref.watch(activeChatTargetProvider).selectedModel?.supportsVision ??
@@ -435,6 +436,8 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                                               transcript: state.transcript,
                                               response: state.response,
                                               error: state.error,
+                                              isLoop: isLoop,
+                                              isMuted: state.isMuted,
                                             ),
                                         ],
                                       ),
@@ -499,6 +502,8 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                                                 transcript: state.transcript,
                                                 response: state.response,
                                                 error: state.error,
+                                                isLoop: isLoop,
+                                                isMuted: state.isMuted,
                                               ),
                                       ),
                                     ],
@@ -719,12 +724,16 @@ class _StreamingTranscript extends ConsumerWidget {
   final String transcript;
   final String response;
   final String? error;
+  final bool isLoop;
+  final bool isMuted;
 
   const _StreamingTranscript({
     required this.phase,
     required this.transcript,
     required this.response,
     required this.error,
+    required this.isLoop,
+    required this.isMuted,
   });
 
   @override
@@ -738,6 +747,8 @@ class _StreamingTranscript extends ConsumerWidget {
       transcript: transcript,
       response: streamed,
       error: error,
+      isLoop: isLoop,
+      isMuted: isMuted,
     );
   }
 }

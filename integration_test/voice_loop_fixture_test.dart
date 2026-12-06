@@ -144,6 +144,11 @@ void main() {
       expect(loop.snapshot.phase, VoiceSessionPhase.armed);
       expect(chat.sentTexts, hasLength(1));
       expect(chat.sentTexts.single.toLowerCase(), contains('weather'));
+      expect(
+        chat.sentTexts.single.toLowerCase(),
+        isNot(contains('local')),
+        reason: 'the wake strip must keep wake tokens out of the sent turn',
+      );
       expect(speech.spoken, isNotEmpty);
       expect(
         speech.spoken.every((text) => text.toLowerCase().contains('sunny')),

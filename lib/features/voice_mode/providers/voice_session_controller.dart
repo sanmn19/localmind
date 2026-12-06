@@ -287,7 +287,7 @@ class VoiceSessionController {
       case TranscriptFinal(:final text):
         _onTranscriptFinal(text);
       case SpeechStarted():
-        break;
+        _onSpeechStarted();
       case SpeechEnded():
         // A VAD segment ending is not a turn boundary; the final transcript is.
         break;
@@ -312,9 +312,18 @@ class VoiceSessionController {
     _setPhase(VoiceSessionPhase.capturing);
   }
 
+  void _onSpeechStarted() {
+    // The wake timer only guards against silence after the wake. Once speech is
+    // detected the utterance may take as long as it needs, so a long command is
+    // not cut off mid-sentence.
+    if (_phase != VoiceSessionPhase.capturing) return;
+    _cancelWakeTimer();
+  }
+
   void _onTranscriptPartial(String text) {
     if (_phase != VoiceSessionPhase.capturing) return;
     _transcript = text;
+    if (text.trim().isNotEmpty) _cancelWakeTimer();
     _emit();
   }
 
@@ -390,7 +399,7 @@ class VoiceSessionController {
         if (turn != _turnGeneration) return;
       }
     } catch (error) {
-      if (turn == _turnGeneration) await _failTurn(turn, error);
+      if (turn == _turnGeneration) await _recoverSpeechFailure(turn);
       return;
     } finally {
       if (_drainingTurn == turn) _drainingTurn = null;
@@ -399,6 +408,31 @@ class VoiceSessionController {
     if (turn == _turnGeneration && _chatDone) {
       _finishTurn();
     }
+  }
+
+  /// A speech failure is not fatal: keep the reply, drop the current turn and
+  /// re-arm so the user can ask again without rebuilding the session.
+  ///
+  /// The controller has no UI to report this as an error, and the microphone is
+  /// still healthy. Keeping the turn alive would leave a stale queue draining
+  /// behind a stuck speaker, so the turn is closed instead.
+  Future<void> _recoverSpeechFailure(int turn) async {
+    if (turn != _turnGeneration) return;
+    _turnGeneration++;
+    _turnInFlight = false;
+    _chatDone = false;
+    _cancelWakeTimer();
+    _chunker.reset();
+    _speechQueue = Queue<String>();
+    try {
+      await _cancelChat();
+      await _stopSpeech();
+      engine.reset();
+    } catch (_) {
+      // Recovery is best-effort; re-arming still beats a terminal session.
+    }
+    if (_disposed || _terminal || _phase == VoiceSessionPhase.off) return;
+    _setPhase(VoiceSessionPhase.armed, clearError: true);
   }
 
   void _finishTurn() {
