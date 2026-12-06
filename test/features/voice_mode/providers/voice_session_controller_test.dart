@@ -98,7 +98,12 @@ void main() {
     test(
       'a wake without a final errors with a retry and interrupt re-arms',
       () async {
-        final harness = _harness(wakeTimeout: const Duration(milliseconds: 50));
+        // Single-use source: the wake timeout must not stop it, or interrupt
+        // could not re-arm without restarting a source that refuses restart.
+        final harness = _harness(
+          wakeTimeout: const Duration(milliseconds: 50),
+          restartable: false,
+        );
         await harness.controller.start();
         harness.engine.emit(const WakeDetected());
         expect(harness.snapshot.phase, VoiceSessionPhase.capturing);
@@ -108,11 +113,14 @@ void main() {
         expect(harness.snapshot.phase, VoiceSessionPhase.error);
         expect(harness.snapshot.error, contains('try again'));
         expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+        expect(harness.audio.stopCalls, 0);
 
         await harness.controller.interrupt();
 
         expect(harness.snapshot.phase, VoiceSessionPhase.armed);
         expect(harness.snapshot.error, isNull);
+        expect(harness.audio.startCalls, 1);
+        expect(harness.audio.stopCalls, 0);
       },
     );
 
@@ -273,17 +281,17 @@ void main() {
       expect(harness.snapshot.phase, VoiceSessionPhase.error);
     });
 
-    test('a failed start can be retried', () async {
+    test('a failed start cannot be retried on the same controller', () async {
       final harness = _harness();
       harness.engine.failStart = StateError('no models');
 
       await harness.controller.start();
       expect(harness.snapshot.phase, VoiceSessionPhase.error);
 
-      await harness.controller.start();
+      await expectLater(harness.controller.start(), throwsStateError);
 
-      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
-      expect(harness.engine.startCalls, 2);
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.engine.startCalls, 1);
     });
 
     test('an audio start failure surfaces and does not re-arm', () async {
@@ -300,21 +308,27 @@ void main() {
       // Audio never came up: re-arming would be a silently deaf session.
       expect(harness.snapshot.phase, VoiceSessionPhase.error);
       expect(harness.audio.startCalls, 1);
+
+      await expectLater(harness.controller.start(), throwsStateError);
+      expect(harness.audio.startCalls, 1);
     });
 
-    test('a failed audio start can be retried', () async {
-      final harness = _harness();
-      harness.audio.failStart = StateError('microphone busy');
-
+    test('a fatal error stops a single-use source and cannot re-arm', () async {
+      final harness = _harness(restartable: false);
       await harness.controller.start();
+      harness.engine.emit(const VoiceEngineError('model exploded'));
+      await _pump();
+
       expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.audio.stopCalls, 1);
 
-      harness.audio.failStart = null;
-      await harness.controller.start();
+      await harness.controller.interrupt();
 
-      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
-      expect(harness.engine.startCalls, 2);
-      expect(harness.audio.startCalls, 2);
+      // The source must not be started again after it stopped.
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.snapshot.error, contains('model exploded'));
+      expect(harness.audio.startCalls, 1);
+      expect(harness.audio.stopCalls, 1);
     });
 
     test('frames arriving while thinking are not accepted', () async {
@@ -399,15 +413,18 @@ void main() {
 
 Future<void> _pump() => pumpEventQueue(times: 20);
 
-_Harness _harness({Duration wakeTimeout = _defaultWakeTimeout}) {
-  final harness = _Harness(wakeTimeout: wakeTimeout);
+_Harness _harness({
+  Duration wakeTimeout = _defaultWakeTimeout,
+  bool restartable = true,
+}) {
+  final harness = _Harness(wakeTimeout: wakeTimeout, restartable: restartable);
   addTearDown(harness.dispose);
   return harness;
 }
 
 class _Harness {
-  _Harness({required Duration wakeTimeout})
-    : audio = _FakeAudioSource(),
+  _Harness({required Duration wakeTimeout, required bool restartable})
+    : audio = _FakeAudioSource(restartable: restartable),
       engine = _FakeVoiceEngine(),
       chat = _FakeChat(),
       speech = _FakeSpeech() {
@@ -446,6 +463,9 @@ class _Harness {
 }
 
 class _FakeAudioSource implements VoiceAudioSource {
+  _FakeAudioSource({this.restartable = true});
+
+  final bool restartable;
   final _frames = StreamController<VoiceAudioFrame>.broadcast(sync: true);
   var startCalls = 0;
   var stopCalls = 0;
@@ -457,6 +477,9 @@ class _FakeAudioSource implements VoiceAudioSource {
   @override
   Future<void> start() async {
     startCalls++;
+    if (!restartable && stopCalls > 0) {
+      throw StateError('voice source cannot restart after stop');
+    }
     final failure = failStart;
     if (failure != null) throw failure;
   }

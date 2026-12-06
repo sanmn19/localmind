@@ -57,10 +57,13 @@ class VoiceSessionSnapshot {
 /// their disposal. It does cancel the chat turn and speech output whenever a
 /// turn ends or is interrupted.
 ///
-/// A failed [start] leaves the session in [VoiceSessionPhase.error] but releases
-/// its frame/event subscriptions and clears the started flags, so [start] may be
-/// retried or the provider may dispose the controller and build a fresh one.
-/// [dispose] is final: it stops the session and closes [snapshots].
+/// A failed [start] is terminal for this controller: the session stays in
+/// [VoiceSessionPhase.error], releases its frame/event subscriptions and refuses
+/// further [start] calls. The provider must [dispose] it and build a fresh
+/// controller with a new engine. Engine, audio, chat and speech failures stop
+/// audio and also require recreation; only a wake timeout is recoverable with
+/// [interrupt], because the microphone keeps running and the same source can be
+/// re-armed. [dispose] is final: it stops the session and closes [snapshots].
 class VoiceSessionController {
   VoiceSessionController({
     required this.audio,
@@ -94,6 +97,8 @@ class VoiceSessionController {
   bool _isMuted = false;
   bool _started = false;
   bool _disposed = false;
+  bool _startFailed = false;
+  bool _failing = false;
   bool _engineReady = false;
   bool _audioReady = false;
   bool _turnInFlight = false;
@@ -127,16 +132,21 @@ class VoiceSessionController {
 
   /// Starts the engine and audio source and begins listening for the wake word.
   ///
-  /// Call again after a failed start to retry; call [dispose] instead when the
-  /// controller will not be reused.
+  /// A failed start is terminal: the controller stays in
+  /// [VoiceSessionPhase.error] and later calls throw. [dispose] it and create a
+  /// new controller with a fresh engine instead.
   Future<void> start() async {
     if (_disposed) {
       throw StateError('VoiceSessionController has been disposed');
     }
+    if (_startFailed) {
+      throw StateError(
+        'VoiceSessionController failed to start; dispose it and create a new '
+        'controller',
+      );
+    }
     if (_started) return;
     _started = true;
-    // A retry must not be blocked by the previous failure's error phase.
-    _phase = VoiceSessionPhase.off;
     _turnGeneration++;
     _turnInFlight = false;
     _chatDone = false;
@@ -150,15 +160,15 @@ class VoiceSessionController {
       await engine.start();
     } catch (error) {
       if (_started) await _fail('$error');
-      await _abortStart();
+      await _abortStart(failed: _started);
       return;
     }
     if (!_started) {
-      await _abortStart();
+      await _abortStart(failed: false);
       return;
     }
     if (_phase == VoiceSessionPhase.error) {
-      await _abortStart();
+      await _abortStart(failed: true);
       return;
     }
 
@@ -171,44 +181,25 @@ class VoiceSessionController {
         await _stopAudio();
         return;
       }
+      if (_failing || _phase == VoiceSessionPhase.error) {
+        await _stopAudio();
+        await _abortStart(failed: true);
+        return;
+      }
       _audioReady = true;
     } catch (error) {
       if (_started) await _fail('$error');
-      await _abortStart();
+      await _abortStart(failed: _started);
     }
   }
 
   /// Ends the session and returns to [VoiceSessionPhase.off].
   ///
   /// The injected audio source and engine stay alive; the caller disposes them.
-  /// After this call the controller can be started again.
+  /// After a successful start and stop the controller can be started again.
   Future<void> stop() async {
     if (_disposed) return;
-    _started = false;
-    _engineReady = false;
-    _audioReady = false;
-    _phase = VoiceSessionPhase.off;
-    _turnGeneration++;
-    _turnInFlight = false;
-    _chatDone = false;
-    _cancelWakeTimer();
-    _chunker.reset();
-    _speechQueue = Queue<String>();
-
-    await _audioSubscription?.cancel();
-    _audioSubscription = null;
-    await _engineSubscription?.cancel();
-    _engineSubscription = null;
-    await _cancelChat();
-    await _stopSpeech();
-    engine.reset();
-    await _stopAudio();
-    _setPhase(
-      VoiceSessionPhase.off,
-      clearError: true,
-      transcript: '',
-      reply: '',
-    );
+    await _stopSession();
   }
 
   /// Stops the session and closes [snapshots].
@@ -217,18 +208,22 @@ class VoiceSessionController {
   /// and engine are stopped but not disposed; the provider owns their lifetime.
   Future<void> dispose() async {
     if (_disposed) return;
-    await stop();
+    // Mark first so a concurrent start cannot resubscribe after teardown.
     _disposed = true;
+    await _stopSession();
     await _snapshots.close();
   }
 
   /// Abandons the current turn, if any, and returns to listening.
   ///
-  /// Used for the user's cancel gesture and to clear a wake timeout error. The
-  /// session only re-arms when both the engine and audio source are running; if
-  /// audio was stopped for an error it is restarted first.
+  /// Used for the user's cancel gesture and to clear a wake timeout error. Only
+  /// a wake timeout is recoverable: it leaves the microphone running, so the
+  /// existing source is re-armed without a restart. Other failures stop audio
+  /// and stay in [VoiceSessionPhase.error] until the provider recreates the
+  /// controller, so a stop-only source is never started again.
   Future<void> interrupt() async {
-    if (_disposed || _phase == VoiceSessionPhase.off) return;
+    if (_disposed || _failing || _phase == VoiceSessionPhase.off) return;
+    if (!_engineReady || !_audioReady) return;
     _turnGeneration++;
     _turnInFlight = false;
     _chatDone = false;
@@ -238,24 +233,6 @@ class VoiceSessionController {
     await _cancelChat();
     await _stopSpeech();
     engine.reset();
-    // A wake timeout always leaves a loaded engine behind; a start failure
-    // does not, so retrying with the same engine would only time out again.
-    if (!_engineReady) return;
-    if (!_audioReady) {
-      try {
-        await audio.start();
-        _audioReady = true;
-      } catch (error) {
-        await _stopAudio();
-        _setPhase(
-          VoiceSessionPhase.error,
-          error: '$error',
-          transcript: '',
-          reply: '',
-        );
-        return;
-      }
-    }
     _setPhase(
       VoiceSessionPhase.armed,
       clearError: true,
@@ -312,7 +289,9 @@ class VoiceSessionController {
     _cancelWakeTimer();
     _wakeTimer = Timer(wakeTimeout, () {
       _wakeTimer = null;
-      unawaited(_fail(_wakeRetryMessage));
+      // Keep the microphone running: a wake timeout is recovered by
+      // [interrupt] re-arming the same source, which need not be restartable.
+      unawaited(_fail(_wakeRetryMessage, stopAudio: false));
     });
     _setPhase(VoiceSessionPhase.capturing);
   }
@@ -420,37 +399,80 @@ class VoiceSessionController {
     await _fail('$error');
   }
 
-  Future<void> _fail(String message) async {
-    if (!_started || _disposed) return;
+  Future<void> _fail(String message, {bool stopAudio = true}) async {
+    if (!_started || _disposed || _failing) return;
     if (_phase == VoiceSessionPhase.error) return;
+    _failing = true;
+    // Mark the phase before the awaits so queued errors and a concurrent
+    // interrupt stand down instead of running the teardown again.
+    _phase = VoiceSessionPhase.error;
+    try {
+      _turnGeneration++;
+      _turnInFlight = false;
+      _chatDone = false;
+      _cancelWakeTimer();
+      _chunker.reset();
+      _speechQueue = Queue<String>();
+      await _cancelChat();
+      await _stopSpeech();
+      engine.reset();
+      if (stopAudio) {
+        // Engine/audio/chat/speech failures are terminal: stop the microphone
+        // so the source is not left hot and the session cannot be re-armed.
+        await _stopAudio();
+        _audioReady = false;
+      }
+      if (!_started) return;
+      _setPhase(VoiceSessionPhase.error, error: message);
+    } finally {
+      _failing = false;
+    }
+  }
+
+  /// Releases the frame/event subscriptions after a failed [start].
+  ///
+  /// The session stays in [VoiceSessionPhase.error] and [start] is refused; the
+  /// provider must dispose this controller and build a new one. Nothing remains
+  /// attached to the injected engine or audio source.
+  Future<void> _abortStart({required bool failed}) async {
+    final audioSubscription = _audioSubscription;
+    final engineSubscription = _engineSubscription;
+    _audioSubscription = null;
+    _engineSubscription = null;
+    _audioReady = false;
+    _engineReady = false;
+    _started = false;
+    if (failed) _startFailed = true;
+    await audioSubscription?.cancel();
+    await engineSubscription?.cancel();
+  }
+
+  Future<void> _stopSession() async {
+    _started = false;
+    _engineReady = false;
+    _audioReady = false;
+    _phase = VoiceSessionPhase.off;
     _turnGeneration++;
     _turnInFlight = false;
     _chatDone = false;
     _cancelWakeTimer();
     _chunker.reset();
     _speechQueue = Queue<String>();
-    await _cancelChat();
-    await _stopSpeech();
-    engine.reset();
-    // Do not leave the microphone hot while the session is in error.
-    await _stopAudio();
-    _audioReady = false;
-    if (!_started) return;
-    _setPhase(VoiceSessionPhase.error, error: message);
-  }
 
-  /// Releases the frame/event subscriptions after a failed [start].
-  ///
-  /// The session stays in [VoiceSessionPhase.error] but is startable again and
-  /// leaves nothing attached to the injected engine or audio source.
-  Future<void> _abortStart() async {
     await _audioSubscription?.cancel();
     _audioSubscription = null;
     await _engineSubscription?.cancel();
     _engineSubscription = null;
-    _started = false;
-    _engineReady = false;
-    _audioReady = false;
+    await _cancelChat();
+    await _stopSpeech();
+    engine.reset();
+    await _stopAudio();
+    _setPhase(
+      VoiceSessionPhase.off,
+      clearError: true,
+      transcript: '',
+      reply: '',
+    );
   }
 
   Future<void> _stopAudio() async {
