@@ -318,12 +318,12 @@ git commit -m "feat(voice): local wake phrase detection with phrase fallback"
   - `class TranscriptFinal extends VoiceEngineEvent { String text; }`
   - `class VoiceEngineError extends VoiceEngineEvent { String message; }`
   - `class VoiceEngineConfig { VoiceModelPaths paths; VoiceWakeMode wakeMode; String keywordsFile; }`
-  - `abstract class VoiceEngine { Stream<VoiceEngineEvent> get events; Future<void> start(VoiceEngineConfig config); void accept(Float32List samples); void reset(); Future<void> dispose(); }`
-  - `class SherpaVoiceEngine implements VoiceEngine` (isolate-backed)
+  - `abstract class VoiceEngine { Stream<VoiceEngineEvent> get events; Future<void> start(); void accept(Float32List samples); void reset(); Future<void> dispose(); }`
+  - `class SherpaVoiceEngine implements VoiceEngine { SherpaVoiceEngine({required VoiceEngineConfig config}); }` (isolate-backed; config is captured at construction)
 
 - [ ] **Step 1: Write the failing engine test**
 
-Use `FixtureVoiceAudioSource` with `[hey_localmind.wav, weather_question.wav]` and `SherpaVoiceEngine`; skip without models. Assert events in order: at least one `WakeDetected`, then `SpeechStarted`, then `TranscriptFinal` whose text contains `weather`. In `VoiceWakeMode.phrase`, assert the same sequence using the ASR transcript for wake detection. Assert `reset()` returns to armed and a second replay works.
+Use `FixtureVoiceAudioSource` with `[hey_localmind.wav, weather_question.wav]` and `SherpaVoiceEngine(config: ...)`; skip without models. Assert events in order: at least one `WakeDetected`, then `SpeechStarted`, then `TranscriptFinal` whose text contains `weather`. In `VoiceWakeMode.phrase`, assert the same sequence using the ASR transcript for wake detection. Assert `reset()` returns to armed and a second replay works.
 
 - [ ] **Step 2: Run it to verify it fails**
 
@@ -332,7 +332,7 @@ Expected: FAIL or SKIP without models.
 
 - [ ] **Step 3: Implement the isolate**
 
-The isolate owns the models. Armed mode: keyword mode runs `KeywordWakeWordDetector` on each frame; on detection emit `WakeDetected`, switch to capture, and feed a 300 ms pre-roll ring buffer plus subsequent frames to `VoiceTranscriber`. Phrase mode runs `VoiceTranscriber` while armed and emits `WakeDetected` when `PhraseWakeWordDetector.acceptTranscript(partial)` is true; do not reset the ASR stream so the question continues. Capture mode: feed ASR, emit `TranscriptPartial` on text change; on `isEndpoint` or on a VAD segment end emit `TranscriptFinal`, then reset to armed. Emit `VoiceEngineError` on model load/decode failure. Send events over a `SendPort`; the facade exposes a broadcast stream.
+The isolate receives `VoiceEngineConfig` at construction and owns the models. Armed mode: keyword mode runs `KeywordWakeWordDetector` on each frame; on detection emit `WakeDetected`, switch to capture, and feed a 300 ms pre-roll ring buffer plus subsequent frames to `VoiceTranscriber`. Phrase mode runs `VoiceTranscriber` while armed and emits `WakeDetected` when `PhraseWakeWordDetector.acceptTranscript(partial)` is true; do not reset the ASR stream so the question continues. Capture mode: feed ASR, emit `TranscriptPartial` on text change; on `isEndpoint` or on a VAD segment end emit `TranscriptFinal`, then reset to armed. Emit `VoiceEngineError` on model load/decode failure. Send events over a `SendPort`; the facade exposes a broadcast stream.
 
 - [ ] **Step 4: Run the test and commit**
 

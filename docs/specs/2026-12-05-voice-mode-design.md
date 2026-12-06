@@ -128,14 +128,14 @@ deterministic tests.
 
 | Purpose | Model | Approx. size |
 | --- | --- | --- |
-| Voice activity | Silero VAD (`silero_vad.onnx`) | ~2 MB |
-| Wake phrase | Sherpa KWS Zipformer 3.3M + keywords file | ~15 MB |
-| Streaming ASR | Sherpa streaming Zipformer English, int8 | ~80–120 MB |
-| Speaker embedding | NeMo TitaNet-small or 3D-Speaker CAM++ | ~30–50 MB |
+| Voice activity | Silero VAD (`silero_vad.onnx`) | ~0.6 MB |
+| Wake phrase | Sherpa KWS Zipformer 3.3M + keywords file | ~17 MB archive / ~5 MB installed |
+| Streaming ASR | Sherpa streaming Zipformer English 20M, int8 | ~44 MB |
+| Speaker embedding | NeMo TitaNet-small or 3D-Speaker CAM++ | ~30–50 MB (plan 2) |
 | TTS | Existing Piper / Kitten voices | existing |
 
-Stored under the app support directory in `voice_models/`, with checksums and a
-delete action. Licences and attribution are shown in the model screen. If the
+The loop's three models total ~50 MB. Stored under the app support directory in
+`voice_models/`, with pinned SHA-256 checksums and a delete action. Licences and attribution are shown in the model screen. If the
 custom wake phrase proves unreliable with the KWS model, the fallback is
 continuous streaming ASR with phrase matching while the session is active; this
 is validated by the first milestone spike before the UI work depends on it.
