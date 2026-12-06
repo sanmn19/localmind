@@ -16,20 +16,19 @@ import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /**
  * Native 16 kHz mono PCM16 microphone capture for the voice engine.
  *
  * `localmind/voice_audio` starts and stops capture; while running,
- * `localmind/voice_audio_frames` pushes one 20 ms frame (320 samples,
- * 640 little-endian bytes) per event. Capture uses VOICE_COMMUNICATION so
- * the platform can apply its voice-processing path, plus
- * [AcousticEchoCanceler]/[NoiseSuppressor] when the device offers them.
+ * `localmind/voice_audio_frames` pushes fixed 20 ms frames (320 samples,
+ * 640 little-endian bytes). Capture uses VOICE_COMMUNICATION so the platform
+ * can apply its voice-processing path, plus [AcousticEchoCanceler] /
+ * [NoiseSuppressor] when the device offers them.
  *
- * The microphone-typed foreground service is started before the first
- * record so capture survives the activity leaving the foreground.
+ * [VoiceCaptureService] is a dedicated microphone foreground service: it is
+ * never shared with chat generation, so stop cannot tear down an unrelated
+ * foreground session.
  */
 class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
     EventChannel.StreamHandler {
@@ -54,7 +53,11 @@ class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
     private var captureThread: Thread? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
-    private var foregroundStarted = false
+
+    /** Incremented whenever a capture session ends so queued frame posts and
+     *  late failure callbacks from the previous session are ignored. */
+    @Volatile
+    private var captureSession = 0
 
     @Volatile
     private var running = false
@@ -83,6 +86,16 @@ class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
             result.success(null)
             return
         }
+
+        // A failed read exits the capture loop without a stop call; clear any
+        // stale record/effects before opening a new one.
+        release()
+
+        if (eventSink == null) {
+            result.error(ERROR_CODE, "No voice audio frame sink is attached", null)
+            return
+        }
+
         if (ContextCompat.checkSelfPermission(
                 appContext,
                 Manifest.permission.RECORD_AUDIO
@@ -93,8 +106,7 @@ class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
         }
 
         try {
-            ChatForegroundService.startMicService(appContext)
-            foregroundStarted = true
+            VoiceCaptureService.startService(appContext)
         } catch (error: SecurityException) {
             fail(result, error.message ?: "The microphone service could not start.")
             return
@@ -147,8 +159,10 @@ class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
         }
 
         enableEffects(record)
+        captureSession++
+        val session = captureSession
         running = true
-        captureThread = Thread({ captureLoop(record) }, "LocalMindVoiceAudio").also {
+        captureThread = Thread({ captureLoop(record, session) }, "LocalMindVoiceAudio").also {
             it.start()
         }
         result.success(null)
@@ -156,35 +170,47 @@ class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
 
     private fun stop(result: MethodChannel.Result) {
         release()
-        stopForeground()
+        VoiceCaptureService.stopService(appContext)
         result.success(null)
     }
 
-    private fun captureLoop(record: AudioRecord) {
+    private fun captureLoop(record: AudioRecord, session: Int) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        val buffer = ShortArray(FRAME_SAMPLES)
-        while (running) {
+        val readBuffer = ShortArray(FRAME_SAMPLES)
+        val frame = ByteArray(FRAME_BYTES)
+        var offset = 0
+
+        while (running && captureSession == session) {
             val read = try {
-                record.read(buffer, 0, FRAME_SAMPLES)
+                record.read(readBuffer, 0, FRAME_SAMPLES)
             } catch (error: IllegalStateException) {
                 Log.w(TAG, "Microphone read failed: $error")
                 -1
             }
-            if (read <= 0) {
-                if (read < 0) {
-                    running = false
-                    break
+            if (read < 0) {
+                running = false
+                mainHandler.post {
+                    onCaptureFailure(session, "Microphone read failed (code $read)")
                 }
-                continue
+                break
             }
+            if (read == 0) continue
 
-            val bytes = ByteArray(read * 2)
-            ByteBuffer.wrap(bytes)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .asShortBuffer()
-                .put(buffer, 0, read)
-            // Frames with no attached sink are dropped by design.
-            mainHandler.post { eventSink?.success(bytes) }
+            for (i in 0 until read) {
+                val sample = readBuffer[i].toInt()
+                frame[offset++] = (sample and 0xFF).toByte()
+                frame[offset++] = ((sample shr 8) and 0xFF).toByte()
+                if (offset == FRAME_BYTES) {
+                    val complete = frame.copyOf()
+                    mainHandler.post {
+                        // Drop frames from a session that has already ended.
+                        if (running && captureSession == session) {
+                            eventSink?.success(complete)
+                        }
+                    }
+                    offset = 0
+                }
+            }
         }
     }
 
@@ -201,15 +227,24 @@ class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
         }
     }
 
+    private fun onCaptureFailure(session: Int, message: String) {
+        if (session != captureSession) return
+        Log.w(TAG, "Voice audio unavailable: $message")
+        release()
+        VoiceCaptureService.stopService(appContext)
+        eventSink?.error(ERROR_CODE, message, null)
+    }
+
     private fun fail(result: MethodChannel.Result, message: String) {
         Log.w(TAG, "Voice audio unavailable: $message")
         release()
-        stopForeground()
+        VoiceCaptureService.stopService(appContext)
         result.error(ERROR_CODE, message, null)
     }
 
     private fun release() {
         running = false
+        captureSession++
 
         val record = audioRecord
         try {
@@ -242,16 +277,10 @@ class VoiceAudioBridge(context: Context, messenger: BinaryMessenger) :
         audioRecord = null
     }
 
-    private fun stopForeground() {
-        if (!foregroundStarted) return
-        foregroundStarted = false
-        ChatForegroundService.stopService(appContext)
-    }
-
     /** Releases capture and detaches the channels when the engine goes away. */
     fun dispose() {
         release()
-        stopForeground()
+        VoiceCaptureService.stopService(appContext)
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         eventSink = null

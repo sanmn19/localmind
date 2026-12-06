@@ -136,6 +136,12 @@
         </service>
 
         <service
+            android:name=".VoiceCaptureService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".ScreenCaptureAccessibilityService"
             android:label="@string/screen_capture_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

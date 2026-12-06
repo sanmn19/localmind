@@ -3,13 +3,14 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
+import '../../../core/logger/app_logger.dart';
 import 'voice_audio_source.dart';
 
 /// Microphone [VoiceAudioSource] backed by the Android `AudioRecord` bridge.
 ///
 /// Native capture runs at 16 kHz mono PCM16 on the main engine:
 /// `localmind/voice_audio` starts/stops capture and
-/// `localmind/voice_audio_frames` pushes 20 ms (320-sample / 640-byte)
+/// `localmind/voice_audio_frames` pushes fixed 20 ms (320-sample / 640-byte)
 /// little-endian frames. This wrapper converts every frame to normalised
 /// Float32 samples for the voice engine.
 class MicVoiceAudioSource implements VoiceAudioSource {
@@ -24,12 +25,18 @@ class MicVoiceAudioSource implements VoiceAudioSource {
   final MethodChannel _methods;
   final EventChannel _events;
   final _controller = StreamController<VoiceAudioFrame>.broadcast();
+  final _errors = StreamController<Object>.broadcast();
 
   StreamSubscription<Object?>? _subscription;
   var _started = false;
 
   @override
   Stream<VoiceAudioFrame> get frames => _controller.stream;
+
+  /// Native capture failures pushed over the event channel (for example a
+  /// failed `AudioRecord.read`). Forwarded so the controlling provider can
+  /// surface an error instead of silently losing the microphone.
+  Stream<Object> get errors => _errors.stream;
 
   /// Converts little-endian signed 16-bit PCM to samples in -1.0..1.0.
   ///
@@ -51,10 +58,13 @@ class MicVoiceAudioSource implements VoiceAudioSource {
 
     // Subscribe before asking the native side to start: the EventChannel's
     // listen installs the sink, so no frame emitted right after start() is
-    // dropped.
+    // dropped (and native start refuses to run without a sink).
     _subscription = _events.receiveBroadcastStream().listen(
       _onPlatformFrame,
-      onError: (Object error, StackTrace stack) {},
+      onError: (Object error, StackTrace stack) {
+        Log.warning('Voice audio stream error: $error');
+        _errors.add(error);
+      },
     );
 
     try {
@@ -70,12 +80,21 @@ class MicVoiceAudioSource implements VoiceAudioSource {
   @override
   Future<void> stop() async {
     if (!_started) return;
-    _started = false;
 
     final subscription = _subscription;
     _subscription = null;
     await subscription?.cancel();
-    await _methods.invokeMethod<void>('stop');
+
+    // Keep `_started` true when the native stop call fails: capture may still
+    // be running, so a later stop() must retry instead of pretending it is
+    // already released.
+    try {
+      await _methods.invokeMethod<void>('stop');
+    } catch (error) {
+      Log.warning('Voice audio stop failed: $error');
+      rethrow;
+    }
+    _started = false;
   }
 
   void _onPlatformFrame(Object? event) {

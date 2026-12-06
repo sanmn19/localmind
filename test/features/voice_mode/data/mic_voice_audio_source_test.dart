@@ -93,6 +93,96 @@ void main() {
     expect(calls, ['start', 'stop']);
   });
 
+  test('a failed start cancels the subscription and can be retried', () async {
+    var startAttempts = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'start' && ++startAttempts == 1) {
+        throw PlatformException(code: 'voice_audio_unavailable');
+      }
+      return null;
+    });
+
+    var listens = 0;
+    var cancels = 0;
+    messenger.setMockStreamHandler(
+      framesChannel,
+      MockStreamHandler.inline(
+        onListen: (arguments, sink) => listens++,
+        onCancel: (arguments) => cancels++,
+      ),
+    );
+
+    final source = MicVoiceAudioSource(methods: methods, frames: framesChannel);
+
+    await expectLater(
+      source.start(),
+      throwsA(
+        isA<PlatformException>().having(
+          (error) => error.code,
+          'code',
+          'voice_audio_unavailable',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(listens, 1);
+    expect(cancels, 1);
+
+    // The failed attempt reset the started flag, so a retry subscribes again
+    // and reaches the native start.
+    await source.start();
+    expect(startAttempts, 2);
+    expect(listens, 2);
+
+    await source.stop();
+  });
+
+  test('a failed stop keeps the source started for a retry', () async {
+    var stopAttempts = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'stop' && ++stopAttempts == 1) {
+        throw PlatformException(code: 'voice_audio_unavailable');
+      }
+      return null;
+    });
+    messenger.setMockStreamHandler(
+      framesChannel,
+      MockStreamHandler.inline(onListen: (arguments, sink) {}),
+    );
+
+    final source = MicVoiceAudioSource(methods: methods, frames: framesChannel);
+    await source.start();
+
+    await expectLater(source.stop(), throwsA(isA<PlatformException>()));
+    // Capture may still be live, so stop() must run the native stop again.
+    await source.stop();
+
+    expect(stopAttempts, 2);
+  });
+
+  test('native stream errors are forwarded to errors', () async {
+    MockStreamHandlerEventSink? events;
+    messenger.setMockStreamHandler(
+      framesChannel,
+      MockStreamHandler.inline(onListen: (arguments, sink) => events = sink),
+    );
+
+    final source = MicVoiceAudioSource(methods: methods, frames: framesChannel);
+    final errors = <Object>[];
+    final subscription = source.errors.listen(errors.add);
+    addTearDown(subscription.cancel);
+
+    await source.start();
+    events!.error(code: 'voice_audio_unavailable', message: 'read failed');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(errors, hasLength(1));
+    expect(errors.single, isA<PlatformException>());
+
+    await source.stop();
+  });
+
   test('ignores frames shorter than one sample', () async {
     messenger.setMockStreamHandler(
       framesChannel,

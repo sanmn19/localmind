@@ -23,12 +23,6 @@ class ChatForegroundService : Service() {
             startService(context, TYPE_SPECIAL_USE)
         }
 
-        /** Microphone-typed foreground service for voice capture. Throws
-         *  [SecurityException] when RECORD_AUDIO has not been granted. */
-        fun startMicService(context: Context) {
-            startService(context, TYPE_MICROPHONE)
-        }
-
         fun startService(context: Context, type: String) {
             if (type == TYPE_MICROPHONE &&
                 ContextCompat.checkSelfPermission(
