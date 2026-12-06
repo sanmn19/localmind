@@ -214,6 +214,15 @@ void main() {
       expect(harness.chat.canceled, isTrue);
       expect(harness.speech.stopped, isTrue);
       expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+      // The microphone must not stay hot while frames are being dropped.
+      expect(harness.audio.stopCalls, 1);
+
+      // A repeated engine error must not re-run the teardown.
+      harness.engine.emit(const VoiceEngineError('second failure'));
+      await _pump();
+
+      expect(harness.snapshot.error, contains('model exploded'));
+      expect(harness.audio.stopCalls, 1);
     });
 
     test('a chat stream error cancels the turn and resets', () async {
@@ -264,6 +273,111 @@ void main() {
       expect(harness.snapshot.phase, VoiceSessionPhase.error);
     });
 
+    test('a failed start can be retried', () async {
+      final harness = _harness();
+      harness.engine.failStart = StateError('no models');
+
+      await harness.controller.start();
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+
+      await harness.controller.start();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+      expect(harness.engine.startCalls, 2);
+    });
+
+    test('an audio start failure surfaces and does not re-arm', () async {
+      final harness = _harness();
+      harness.audio.failStart = StateError('microphone busy');
+
+      await harness.controller.start();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.snapshot.error, contains('microphone busy'));
+
+      await harness.controller.interrupt();
+
+      // Audio never came up: re-arming would be a silently deaf session.
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.audio.startCalls, 1);
+    });
+
+    test('a failed audio start can be retried', () async {
+      final harness = _harness();
+      harness.audio.failStart = StateError('microphone busy');
+
+      await harness.controller.start();
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+
+      harness.audio.failStart = null;
+      await harness.controller.start();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+      expect(harness.engine.startCalls, 2);
+      expect(harness.audio.startCalls, 2);
+    });
+
+    test('frames arriving while thinking are not accepted', () async {
+      final harness = _harness();
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+      expect(harness.snapshot.phase, VoiceSessionPhase.thinking);
+      final acceptedBefore = harness.engine.accepted.length;
+
+      harness.audio.addFrame();
+      await _pump();
+
+      expect(harness.engine.accepted, hasLength(acceptedBefore));
+    });
+
+    test('an empty reply returns to armed without speaking', () async {
+      final harness = _harness();
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+
+      await harness.chat.closeTurn();
+      await _pump();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+      expect(harness.speech.spoken, isEmpty);
+      expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('stop mid-turn cancels chat and speech', () async {
+      final harness = _harness();
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+      harness.chat.addDelta('It is sunny.');
+      await _pump();
+      expect(harness.snapshot.phase, VoiceSessionPhase.speaking);
+
+      await harness.controller.stop();
+
+      expect(harness.chat.canceled, isTrue);
+      expect(harness.speech.stopped, isTrue);
+      expect(harness.audio.stopCalls, 1);
+      expect(harness.snapshot.phase, VoiceSessionPhase.off);
+    });
+
+    test('dispose stops the session and closes snapshots', () async {
+      final harness = _harness();
+      await harness.controller.start();
+
+      await harness.controller.dispose();
+      await harness.controller.dispose();
+      await _pump();
+
+      expect(harness.snapshotsClosed, isTrue);
+      expect(harness.audio.stopCalls, 1);
+      expect(harness.snapshot.phase, VoiceSessionPhase.off);
+    });
+
     test('stop tears down to off and ignores further engine events', () async {
       final harness = _harness();
       await harness.controller.start();
@@ -304,7 +418,10 @@ class _Harness {
       speech: speech,
       wakeTimeout: wakeTimeout,
     );
-    subscription = controller.snapshots.listen(states.add);
+    subscription = controller.snapshots.listen(
+      states.add,
+      onDone: () => snapshotsClosed = true,
+    );
   }
 
   final _FakeAudioSource audio;
@@ -312,6 +429,7 @@ class _Harness {
   final _FakeChat chat;
   final _FakeSpeech speech;
   final states = <VoiceSessionSnapshot>[];
+  var snapshotsClosed = false;
 
   late final VoiceSessionController controller;
   late final StreamSubscription<VoiceSessionSnapshot> subscription;
@@ -319,7 +437,7 @@ class _Harness {
   VoiceSessionSnapshot get snapshot => states.last;
 
   Future<void> dispose() async {
-    await controller.stop();
+    await controller.dispose();
     await subscription.cancel();
     await audio.close();
     await engine.close();
@@ -331,6 +449,7 @@ class _FakeAudioSource implements VoiceAudioSource {
   final _frames = StreamController<VoiceAudioFrame>.broadcast(sync: true);
   var startCalls = 0;
   var stopCalls = 0;
+  Object? failStart;
 
   @override
   Stream<VoiceAudioFrame> get frames => _frames.stream;
@@ -338,6 +457,8 @@ class _FakeAudioSource implements VoiceAudioSource {
   @override
   Future<void> start() async {
     startCalls++;
+    final failure = failStart;
+    if (failure != null) throw failure;
   }
 
   @override
