@@ -25,7 +25,8 @@ const VoiceWakeMode defaultVoiceWakeMode = VoiceWakeMode.keywordSpotter;
 /// A streaming detector for the local "hey localmind" wake phrase.
 abstract class WakeWordDetector {
   /// Feeds 16 kHz mono [samples] and returns whether the wake phrase was
-  /// heard. A detector that fired stays quiet until [reset].
+  /// heard. A detector resets itself after firing and can fire again without
+  /// an explicit [reset].
   bool accept(Float32List samples, {required int sampleRate});
 
   /// Drops buffered audio and any pending detection.
@@ -38,8 +39,12 @@ abstract class WakeWordDetector {
 /// Matches the wake phrase in transcripts produced by the streaming ASR.
 ///
 /// This is the fallback for devices where the keyword spotter cannot be
-/// loaded, and the only detector that understands the out-of-vocabulary
-/// custom phrase reliably.
+/// loaded. It matches only the four prefixes below, and is **not validated
+/// end-to-end**: the pinned streaming ASR can drop the leading "he" and
+/// transcribe the canonical `hey_localmind.wav` fixture as "Y LOCAL MIND"
+/// (normalised to `y local mind`), which matches none of them. Before enabling
+/// [VoiceWakeMode.phrase] on a device, Task 6/11 must test it against real
+/// microphone/VAD audio and add the observed ASR variants deliberately.
 class PhraseWakeWordDetector {
   static const _prefixes = [
     'hey localmind',

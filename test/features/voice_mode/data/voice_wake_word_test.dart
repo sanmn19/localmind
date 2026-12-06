@@ -43,6 +43,7 @@ void main() {
       expect(detector.acceptTranscript('what is the weather'), isFalse);
       expect(detector.acceptTranscript('hey there'), isFalse);
       expect(detector.acceptTranscript('well hey localmind'), isFalse);
+      expect(detector.acceptTranscript('hey localmindx'), isFalse);
       expect(detector.acceptTranscript(''), isFalse);
     });
 
