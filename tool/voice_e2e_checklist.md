@@ -11,13 +11,14 @@ halves of the path, then the same loop is repeated on a physical phone.
 
 **Scope note:** the emulator never exercises room acoustics, a real mic, echo,
 Bluetooth headsets or far-field pickup. It also cannot prove that injected audio
-is recognised when the app uses a processed capture source (see row 16). A
-physical-phone smoke test (rows 19-24) is still required before release.
+is recognised when the app uses a processed capture source (see rows 15-17). A
+physical-phone smoke test (rows 20-25) is still required before release.
 
 ## Builds and setup
 
 Recorded run: 2026-12-06, AVD `localmind-test` (`emulator-5554`), Android 16
-API 36, emulator 37.2.12, commit `c58f7f5`. Models were copied into the app
+API 36, emulator 37.2.12, commit `02f5e5c` (fixture loop first proved at
+`c58f7f5`; permission/idle-copy/mute rows re-verified at `02f5e5c`). Models were copied into the app
 sandbox instead of downloaded through the UI: the ten fixture files under
 `test/fixtures/voice/models/` were pushed to `/data/local/tmp/voice_models` and
 copied with `run-as pro.momin.localmind cp -r` into
@@ -56,8 +57,9 @@ fvm flutter test integration_test/voice_loop_fixture_test.dart -d emulator-5554 
   --dart-define=VOICE_FIXTURES=/data/user/0/pro.momin.localmind/files/voice_fixtures/hey_localmind.wav,/data/user/0/pro.momin.localmind/files/voice_fixtures/weather_question.wav
 ```
 
-Result: `00:06 +1: All tests passed!` (log:
-`/tmp/voice_e2e/integration_fixed_internal.log`). The documented
+Result at `c58f7f5`: `00:06 +1: All tests passed!` (log:
+`/tmp/voice_e2e/integration_fixed_internal.log`). Re-run at `02f5e5c`: also
+`00:06 +1: All tests passed!` (log: `/tmp/voice_e2e/integration_head.log`). The documented
 `/sdcard/Android/data/<package>/...` path is not usable on this image; it is
 removed by the test install and is unreadable from the app process.
 
@@ -79,14 +81,14 @@ With no `VOICE_FIXTURES`, the app uses `MicVoiceAudioSource` and the real
 | 1 | Install and launch | Install fixture APK, launch | Normal app UI, no crash | PASS | `/tmp/voice_e2e/40_fixture_launch.png`, `49_home_ready.png` |
 | 2 | Models installed | Copy ten files into `files/voice_models`; open voice mode | Overlay shows the armed hint, not the download prompt | PASS | `run-as ... ls files/voice_models` shows all three sets; overlay armed |
 | 3 | Chat target | Add `VoiceTest`, host `10.0.2.2`, port `8766`; activate it | Server shows Connected; overlay footer reads `VoiceTest • Default model` | PASS | `/tmp/voice_e2e/45_server_saved.png`; stub log has `GET /v1/models` |
-| 4 | Overlay armed | Open voice mode | Wake hint `Say Hey LocalMind` and `READY` | PASS | `/tmp/voice_e2e/33_final_armed.png`, `50_loop_16.png` |
-| 5 | Fixture wake + command | Let the single-shot fixture play | Transcript contains `weather` | PASS | `50_loop_16.png`: `WHAT'S THE WEATHER IN SAN FRANCISCO` |
-| 6 | Reply | Wait for chat + TTS | Reply `It is sunny.` | PASS | `50_loop_7.png` (SPEAKING), `50_loop_16.png` |
-| 7 | Speaking then armed | Let the turn finish | Badge `SPEAKING`, then returns to `READY`/armed | PASS | `50_loop_7.png` → `50_loop_16.png` |
-| 8 | Stop returns to chat | Tap **Stop** after the turn | Overlay closes to the conversation thread, no error | PASS | `/tmp/voice_e2e/51_fixture_stop.png` |
+| 4 | Overlay armed + loop copy | Open voice mode | Wake hint `Say Hey LocalMind`, `READY`, and idle copy `Listening for "Hey LocalMind"` (not `Tap to start speaking`) | PASS | `50_loop_16.png` (pre-copy), `71_head_loop_1.png` (HEAD idle copy) |
+| 5 | Fixture wake + command | Let the single-shot fixture play | Transcript contains `weather` | PASS | `71_head_loop_14.png`: `WHAT'S THE WEATHER IN SAN FRANCISCO` |
+| 6 | Reply | Wait for chat + TTS | Reply `It is sunny.` | PASS | `71_head_loop_6.png` (SPEAKING), `71_head_loop_14.png` |
+| 7 | Speaking then armed | Let the turn finish | Badge `SPEAKING`, then returns to `READY`/armed | PASS | `71_head_loop_6.png` → `71_head_loop_14.png` |
+| 8 | Stop returns to chat | Tap **Stop** after the turn | Overlay closes to the conversation thread, no error | PASS | `/tmp/voice_e2e/73_head_stop_chat.png` |
 | 9 | Tool warning | Open the overlay | Amber `Voice mode runs tools automatically` banner for the session | PASS | Visible in rows 4-7 screenshots |
 | 10 | No audio leaves the device | Inspect stub request log during rows 5-7 | Chat request carries text only, no audio field/binary | PASS | Stub body: `{"messages":[{"role":"user","content":"WHAT'S THE WEATHER IN SAN FRANCISCO"}],...}`; title/suggestion requests are text too |
-| 11 | Integration parity | Run the fixture integration test | Real engine/KWS/VAD/ASR + fake chat `It is sunny.` + fake speech, ends armed | PASS | `00:06 +1: All tests passed!` |
+| 11 | Integration parity | Run the fixture integration test | Real engine/KWS/VAD/ASR + fake chat `It is sunny.` + fake speech, ends armed | PASS | `00:06 +1: All tests passed!` at `c58f7f5` and again at `02f5e5c` (`integration_head.log`) |
 
 ## Emulator rows — production/microphone build (capture path)
 
@@ -128,17 +130,23 @@ it means the live wake/transcript/TTS path must be proven on hardware.
 
 | # | Check | How | Pass looks like | Result | Notes |
 |---|---|---|---|---|---|
-| 26 | Fresh-install microphone permission | Install a production APK after `pm revoke`/fresh install (no pre-granted RECORD_AUDIO), open voice mode | The OS permission dialog appears on the first session; after Allow the loop arms and captures; the session is not started before the decision | | Row 12 pre-granted the permission with `pm grant`, so this path was never exercised |
-| 27 | Auto Backup excludes voice models | On a connected device with backup enabled, run `adb shell bmgr backupnow pro.momin.localmind` after models are installed, then inspect `bmgr list transfers`/logcat and the backup size | `bmgr backupnow` succeeds; no ~62 MB `voice_models/` payload; `backup_rules.xml` / `data_extraction_rules.xml` apply (needs runtime check, not verified in code) | | Follow-up: confirm both legacy full backup and Android 12+ cloud/device-transfer exclusions |
+| 26 | Fresh-install microphone permission | Install production APK, `pm revoke pro.momin.localmind android.permission.RECORD_AUDIO`, force-stop/launch, open voice mode | OS dialog `Allow LocalMind to record audio?`; after **While using the app** the loop arms and captures without restarting | **PASS** | `61_permission_dialog.png`; logcat `GrantPermissionsActivity`, clickedButton=4; `RECORD_AUDIO: granted=true`; `62_permission_granted_armed.png`; `VoiceCaptureService` FGS started immediately after Allow |
+| 27 | Auto Backup excludes voice models | On a connected device with backup enabled, run `adb shell bmgr backupnow pro.momin.localmind` after models are installed, then inspect `bmgr list transfers`/logcat and the backup size | `bmgr backupnow` succeeds; no ~62 MB `voice_models/` payload; `backup_rules.xml` / `data_extraction_rules.xml` apply (needs runtime check, not verified in code) | **NOT RUN** | Follow-up: run `bmgr backupnow` and confirm both legacy full backup and Android 12+ cloud/device-transfer exclusions |
+| 28 | Loop idle copy at HEAD | Open voice mode in fixture and mic builds while armed | Idle copy is `Listening for "Hey LocalMind"`, never `Tap to start speaking` | PASS | `71_head_loop_1.png` (fixture), `62_permission_granted_armed.png`, `64_unmuted.png` (mic) |
+| 29 | Muted copy at HEAD | Tap the orb while armed, then tap again | Wake hint disappears; transcript reads `Microphone muted — tap to unmute`; button becomes **Unmute**; unmute restores the hint | PASS | `63_muted.png`, `64_unmuted.png`; in the fixture build with a completed turn the previous exchange stays visible while muted (`72_fixture_muted.png`), which is expected |
 
 ## Sign-off
 
-- Build/commit: `c58f7f5`
+- Build/commit: `02f5e5c`
 - Device(s): `emulator-5554` (AVD `localmind-test`); phone pending
-- Emulator fixture pass: `PASS` — 2026-12-06
+- Emulator fixture pass: `PASS` — 2026-12-06 (integration and overlay at
+  `02f5e5c`)
+- Emulator permission pass: `PASS` — 2026-12-06 (dialog appears after revoke;
+  Allow arms the loop without restart)
 - Emulator capture pass: `PARTIAL` — `AudioRecord`/FGS/teardown PASS, injected
   wake/command BLOCKED by processed-source injection (2026-12-06)
 - Phone pass: `PENDING`
 - Remaining issues / follow-ups: prove live wake/transcript/TTS on a physical
-  phone; re-check the fixture UI after any overlay change; keep the
-  `FixtureVoiceAudioSource` tail silence (2 s) when editing fixtures.
+  phone; run `bmgr backupnow` for the Auto Backup exclusions; re-check the
+  fixture UI after any overlay change; keep the `FixtureVoiceAudioSource` tail
+  silence (2 s) when editing fixtures.
