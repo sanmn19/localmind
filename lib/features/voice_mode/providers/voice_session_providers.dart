@@ -132,6 +132,9 @@ const voiceFixtureDirectory = 'test/fixtures/voice';
 
 /// Resolves [define] entries to absolute, existing fixture files.
 ///
+/// [define] is a build-time `--dart-define`, trusted the same way as any other
+/// compile-time code. Do not feed it runtime or user-controlled input.
+///
 /// An entry may be an absolute path (an `adb push`ed file on the emulator) or a
 /// file name under [voiceFixtureDirectory]. A missing entry is a configuration
 /// error, so it throws with the path that was tried rather than failing later
@@ -149,8 +152,10 @@ List<String> resolveVoiceFixturePaths(String define) {
     final resolved = p.absolute(candidate.path);
     if (!candidate.existsSync()) {
       throw StateError(
-        'VOICE_FIXTURES entry "$entry" was not found. Pass an absolute path '
-        'to a pushed fixture, or place the file at $resolved.',
+        'VOICE_FIXTURES entry "$entry" was not found. On Android pass the '
+        'absolute path of the WAV pushed to the device, for example '
+        '/sdcard/Android/data/<applicationId>/files/voice_fixtures/'
+        'hey_localmind.wav. On the host, place the file at $resolved.',
       );
     }
     paths.add(resolved);
@@ -165,14 +170,29 @@ List<String> resolveVoiceFixturePaths(String define) {
   return paths;
 }
 
+/// Returns fixture paths when the loop should replay them, or `null` for the
+/// microphone.
+///
+/// Split out so tests can cover the Android/empty-define gating on the host,
+/// where [Platform.isAndroid] is false.
+List<String>? resolveVoiceFixtureOverride({
+  required bool isAndroid,
+  required String define,
+}) {
+  if (!isAndroid) return null;
+  if (define.trim().isEmpty) return null;
+  return resolveVoiceFixturePaths(define);
+}
+
 /// Fixture audio override, active only on Android with a non-empty define.
 ///
 /// Null keeps the microphone path untouched, which is every production build.
-final voiceFixturePathsProvider = Provider<List<String>?>((ref) {
-  if (!Platform.isAndroid) return null;
-  if (voiceFixturesDefine.trim().isEmpty) return null;
-  return resolveVoiceFixturePaths(voiceFixturesDefine);
-});
+final voiceFixturePathsProvider = Provider<List<String>?>(
+  (ref) => resolveVoiceFixtureOverride(
+    isAndroid: Platform.isAndroid,
+    define: voiceFixturesDefine,
+  ),
+);
 
 /// Bridges a voice turn to the app's chat notifier.
 final voiceChatGatewayProvider = Provider<VoiceChatGateway>((ref) {
@@ -252,9 +272,19 @@ final voiceSessionControllerProvider = FutureProvider<VoiceSessionController>((
   final paths = await ref.watch(voiceModelPathsProvider.future);
   final wakeMode = ref.watch(voiceWakeModeProvider);
   final fixturePaths = ref.watch(voiceFixturePathsProvider);
+  // In fixture mode the real microphone source is not watched here and never
+  // started. The voice-mode notifier still reads voiceAudioSourceProvider for
+  // its native error stream; constructing that dormant MicVoiceAudioSource is
+  // intentional and harmless because it touches no platform channel until
+  // start(). Fixture WAVs need a trailing silence so the VAD/endpointer closes
+  // the final utterance before the wake timeout fires.
   final VoiceAudioSource audio = fixturePaths == null
       ? ref.watch(voiceAudioSourceProvider)
-      : FixtureVoiceAudioSource(fixturePaths, realTime: true);
+      : FixtureVoiceAudioSource(
+          fixturePaths,
+          realTime: true,
+          tailSilence: const Duration(seconds: 2),
+        );
   final engine = ref.watch(voiceEngineFactoryProvider)(paths, wakeMode);
 
   final controller = ref.watch(voiceSessionControllerFactoryProvider)(

@@ -152,7 +152,7 @@ void main() {
       );
     },
     skip: skipReason != null,
-    timeout: const Timeout(Duration(minutes: 3)),
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 }
 

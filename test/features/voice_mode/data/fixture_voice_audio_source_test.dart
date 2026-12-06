@@ -116,6 +116,42 @@ void main() {
     );
   });
 
+  test('appends opt-in tail silence after the last file', () async {
+    final source = FixtureVoiceAudioSource([
+      _writeWav(tempDir, _ramp(1600)),
+    ], tailSilence: const Duration(milliseconds: 300));
+
+    final framesFuture = source.frames.toList();
+    await source.start();
+    final frames = await framesFuture;
+
+    // 100 ms audio + 300 ms tail = 400 ms = 20 frames.
+    expect(frames, hasLength(20));
+    expect(
+      frames.sublist(5).every((f) => f.samples.every((s) => s == 0)),
+      isTrue,
+    );
+  });
+
+  test('defaults to no tail silence', () async {
+    final source = FixtureVoiceAudioSource([_writeWav(tempDir, _ramp(1600))]);
+
+    final framesFuture = source.frames.toList();
+    await source.start();
+    final frames = await framesFuture;
+
+    expect(frames, hasLength(5));
+  });
+
+  test('rejects a negative tail silence', () {
+    expect(
+      () => FixtureVoiceAudioSource([
+        _writeWav(tempDir, _ramp(1600)),
+      ], tailSilence: const Duration(milliseconds: -1)),
+      throwsA(isA<ArgumentError>()),
+    );
+  });
+
   test('replays the committed fixtures', () async {
     const firstPath = 'test/fixtures/voice/hey_localmind.wav';
     final source = FixtureVoiceAudioSource([

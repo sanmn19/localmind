@@ -8,18 +8,24 @@ import 'wav_reader.dart';
 /// A [VoiceAudioSource] that replays committed WAV fixtures.
 ///
 /// Every file is read and validated at construction. The files are
-/// concatenated with 300 ms of silence between them and cut into frames of
-/// [frameDuration]. A trailing partial frame is dropped.
+/// concatenated with 300 ms of silence between them, followed by [tailSilence],
+/// and cut into frames of [frameDuration]. A trailing partial frame is dropped.
+///
+/// [tailSilence] defaults to zero so frame-count tests stay exact. Real engine
+/// runs pass ~2 s: the VAD and the streaming recognizer need trailing silence to
+/// close the last utterance, otherwise the session stays capturing and hits the
+/// wake timeout.
 class FixtureVoiceAudioSource implements VoiceAudioSource {
   FixtureVoiceAudioSource(
     List<String> wavPaths, {
     Duration frameDuration = const Duration(milliseconds: 20),
+    Duration tailSilence = Duration.zero,
     bool realTime = false,
   }) : _frameDuration = frameDuration,
        // ignore: prefer_initializing_formals
        _realTime = realTime,
        _samplesPerFrame = _samplesPerFrameFor(frameDuration),
-       _samples = _load(wavPaths);
+       _samples = _load(wavPaths, tailSilence);
 
   static const _sampleRate = 16000;
   static const _silenceBetweenFiles = Duration(milliseconds: 300);
@@ -62,7 +68,14 @@ class FixtureVoiceAudioSource implements VoiceAudioSource {
     return samples ~/ Duration.microsecondsPerSecond;
   }
 
-  static Float32List _load(List<String> wavPaths) {
+  static Float32List _load(List<String> wavPaths, Duration tailSilence) {
+    if (tailSilence.isNegative) {
+      throw ArgumentError.value(
+        tailSilence,
+        'tailSilence',
+        'must not be negative',
+      );
+    }
     final wavs = [
       for (final path in wavPaths) readWav16kMono(File(path).readAsBytesSync()),
     ];
@@ -70,9 +83,14 @@ class FixtureVoiceAudioSource implements VoiceAudioSource {
 
     final silenceSamples =
         _sampleRate * _silenceBetweenFiles.inMilliseconds ~/ 1000;
+    final tailSamples =
+        _sampleRate *
+        tailSilence.inMicroseconds ~/
+        Duration.microsecondsPerSecond;
     final totalSamples =
         wavs.fold<int>(0, (sum, wav) => sum + wav.samples.length) +
-        silenceSamples * (wavs.length - 1);
+        silenceSamples * (wavs.length - 1) +
+        tailSamples;
 
     final samples = Float32List(totalSamples);
     var offset = 0;

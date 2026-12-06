@@ -1,10 +1,43 @@
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/features/voice_mode/providers/voice_session_providers.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  test('provider stays off the mic path on the host', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    expect(container.read(voiceFixturePathsProvider), isNull);
+  });
+
+  test('override is off when fixtures are not requested', () {
+    expect(resolveVoiceFixtureOverride(isAndroid: true, define: ''), isNull);
+    expect(resolveVoiceFixtureOverride(isAndroid: true, define: '   '), isNull);
+  });
+
+  test('override is off on non-Android platforms even with a define', () {
+    expect(
+      resolveVoiceFixtureOverride(
+        isAndroid: false,
+        define: 'hey_localmind.wav',
+      ),
+      isNull,
+    );
+  });
+
+  test('override resolves the define on Android', () {
+    final paths = resolveVoiceFixtureOverride(
+      isAndroid: true,
+      define: 'hey_localmind.wav',
+    );
+
+    expect(paths, hasLength(1));
+    expect(File(paths!.single).existsSync(), isTrue);
+  });
+
   test('resolves committed fixture names relative to the repo root', () {
     final paths = resolveVoiceFixturePaths(
       'hey_localmind.wav, weather_question.wav',
