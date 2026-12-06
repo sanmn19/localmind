@@ -139,6 +139,7 @@ flutter:
     - assets/google_fonts/
     - assets/images/
     - assets/sounds/
+    - assets/voice/keywords.txt
 
   shaders:
     - assets/shaders/orb.frag

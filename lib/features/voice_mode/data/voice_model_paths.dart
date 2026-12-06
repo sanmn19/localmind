@@ -1,7 +1,9 @@
 /// Absolute paths of the installed voice-mode model files.
 ///
-/// [keywords] stays empty until the wake-word asset is added with the other
-/// bundled voice resources.
+/// [keywords] is the runtime copy of the bundled wake-word keywords file. The
+/// Flutter asset bundle has no readable file path, so the caller copies
+/// `assets/voice/keywords.txt` into application support storage and records
+/// the destination here. It stays empty until that copy exists.
 class VoiceModelPaths {
   const VoiceModelPaths({
     required this.vad,
