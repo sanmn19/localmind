@@ -68,18 +68,84 @@ class PhraseWakeWordDetector {
   ///
   /// The wake phrase itself yields an empty string, which lets callers tell a
   /// wake-only utterance apart from one that also carries a question. The
-  /// returned remainder is normalized like [normalize].
+  /// returned remainder is normalized like [normalize]; use
+  /// [stripWakePhraseText] when the original wording must survive.
   String? stripWakePhrase(String transcript) {
     final normalized = normalize(transcript);
+    final prefix = _matchPrefix(normalized);
+    if (prefix == null) {
+      return null;
+    }
+    if (normalized == prefix) {
+      return '';
+    }
+    return normalized.substring(prefix.length + 1).trim();
+  }
+
+  /// Like [stripWakePhrase], but keeps the original case and punctuation.
+  ///
+  /// The normalized text locates the wake prefix; the same number of words is
+  /// then removed from [transcript] itself, so `Y LOCAL MIND What's the
+  /// weather?` yields `What's the weather?`.
+  String? stripWakePhraseText(String transcript) {
+    final prefix = _matchPrefix(normalize(transcript));
+    if (prefix == null) {
+      return null;
+    }
+    return remainderAfterWords(transcript, prefix.split(' ').length);
+  }
+
+  /// Returns [text] after its first [wordCount] words, with any separator
+  /// before the remainder removed, or `null` when there are fewer words.
+  ///
+  /// Words are runs of `[A-Za-z0-9]`, matching [normalize]'s separator rules.
+  static String? remainderAfterWords(String text, int wordCount) {
+    final end = _endOfWords(text, wordCount);
+    if (end == null) {
+      return null;
+    }
+    return text
+        .substring(end)
+        .replaceFirst(RegExp(r'^[^A-Za-z0-9]+'), '')
+        .trimRight();
+  }
+
+  static String? _matchPrefix(String normalized) {
     for (final prefix in _prefixes) {
-      if (normalized == prefix) {
-        return '';
-      }
-      if (normalized.startsWith('$prefix ')) {
-        return normalized.substring(prefix.length + 1).trim();
+      if (normalized == prefix || normalized.startsWith('$prefix ')) {
+        return prefix;
       }
     }
     return null;
+  }
+
+  static int? _endOfWords(String text, int wordCount) {
+    var found = 0;
+    var inWord = false;
+    for (var i = 0; i < text.length; i++) {
+      if (_isWordCode(text.codeUnitAt(i))) {
+        if (!inWord) {
+          found++;
+          inWord = true;
+          if (found == wordCount) {
+            var end = i + 1;
+            while (end < text.length && _isWordCode(text.codeUnitAt(end))) {
+              end++;
+            }
+            return end;
+          }
+        }
+      } else {
+        inWord = false;
+      }
+    }
+    return null;
+  }
+
+  static bool _isWordCode(int code) {
+    return (code >= 0x30 && code <= 0x39) ||
+        (code >= 0x41 && code <= 0x5a) ||
+        (code >= 0x61 && code <= 0x7a);
   }
 
   /// Lowercases [text], turns punctuation and other separators into spaces,

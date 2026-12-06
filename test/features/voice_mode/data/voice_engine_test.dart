@@ -75,10 +75,12 @@ void main() {
 
     test('strips the wake phrase and keeps the remainder', () {
       expect(stripLeadingWakeTokens('mind stop'), 'stop');
+      expect(stripLeadingWakeTokens('Hey LocalMind, stop'), 'stop');
       expect(
-        stripLeadingWakeTokens('y local mind what is the weather'),
-        'what is the weather',
+        stripLeadingWakeTokens("Y LOCAL MIND What's the weather?"),
+        "What's the weather?",
       );
+      expect(stripLeadingWakeTokens('Hey, local!'), '');
       expect(stripLeadingWakeTokens('what is the weather'), isNull);
     });
   });
@@ -114,6 +116,14 @@ void main() {
         _continuousStopSamples(),
         expected: 'stop',
       ),
+      skip: _stopSkip,
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+    test(
+      'wake hand-off stays live after four seconds of armed silence in '
+      '${mode.name} mode',
+      () =>
+          _runContinuousScenario(mode, _delayedStopSamples(), expected: 'stop'),
       skip: _stopSkip,
       timeout: const Timeout(Duration(minutes: 3)),
     );
@@ -257,6 +267,10 @@ Future<void> _runContinuousScenario(
   // no wake token should reach the final transcript.
   expect(normalized, isNot(contains('local')));
   expect(normalized, isNot(contains('mind')));
+  if (expected == 'weather') {
+    // Stripping keeps the original wording, not the normalized "what s".
+    expect(normalized, contains("what's"));
+  }
 
   final wakeIndex = events.indexWhere((event) => event is WakeDetected);
   final speechIndex = events.indexWhere((event) => event is SpeechStarted);
@@ -301,6 +315,15 @@ Float32List _continuousFixtureSamples() {
 Float32List _continuousStopSamples() {
   final hey = readWav16kMono(File(_heyWav).readAsBytesSync()).samples;
   return _concat(hey, _stopSamples!);
+}
+
+/// Four seconds of armed silence, then the same wake+stop utterance.
+///
+/// A frozen armed buffer would hold this leading silence and miss the live
+/// wake phrase; a sliding pre-roll must evict it.
+Float32List _delayedStopSamples() {
+  final silence = Float32List(16000 * 4);
+  return _concat(silence, _continuousStopSamples());
 }
 
 Float32List _concat(Float32List first, Float32List second) {

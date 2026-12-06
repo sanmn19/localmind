@@ -62,6 +62,19 @@ void main() {
       expect(detector.stripWakePhrase('what is the weather'), isNull);
     });
 
+    test('stripWakePhraseText keeps the original wording', () {
+      expect(
+        detector.stripWakePhraseText("Y LOCAL MIND What's the weather?"),
+        "What's the weather?",
+      );
+      expect(
+        detector.stripWakePhraseText('Hey, LocalMind! What is the weather?'),
+        'What is the weather?',
+      );
+      expect(detector.stripWakePhraseText('y local mind'), '');
+      expect(detector.stripWakePhraseText('what is the weather'), isNull);
+    });
+
     test('ignores transcripts without the wake phrase', () {
       expect(detector.acceptTranscript('what is the weather'), isFalse);
       expect(detector.acceptTranscript('hey there'), isFalse);
