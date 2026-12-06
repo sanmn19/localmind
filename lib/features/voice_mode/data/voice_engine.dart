@@ -107,6 +107,72 @@ bool _matchesRun(List<String> words, List<String> run) {
   return true;
 }
 
+/// Whether [transcript] holds only wake tokens, with no command word.
+///
+/// The keyword spotter fires mid-phrase, so a pause can finalise a segment that
+/// contains only a fragment of the wake phrase (`Y LOCAL`, `HAY LOCAL`, `MIND`,
+/// `LOCAL`). Such a segment is not a turn, but it must not be consumed as a
+/// leading run either: `local weather` and `mind stop` are real commands. The
+/// observed pre-roll blip `find` is also wake-only when it is the whole
+/// segment. Any other word makes the segment a command.
+bool isWakeOnlyFragment(String transcript) {
+  final normalized = PhraseWakeWordDetector.normalize(transcript);
+  if (normalized.isEmpty) {
+    return true;
+  }
+  if (normalized == 'find') {
+    return true;
+  }
+  return normalized.split(' ').every(_wakeTokens.contains);
+}
+
+/// Turns a finalised segment transcript into the text of a chat turn, or
+/// `null` when the segment must not produce one.
+///
+/// The first segment after a wake can hold only wake tokens (`Y LOCAL`), the
+/// pre-roll blip `find`, or pre-wake speech before the phrase. A later segment
+/// can repeat the wake phrase on its own. A null result means "stay capturing";
+/// the caller does not end capture for it.
+String? segmentTurnText(
+  String transcript, {
+  required bool firstSegment,
+  required PhraseWakeWordDetector detector,
+}) {
+  if (PhraseWakeWordDetector.normalize(transcript).isEmpty) {
+    return null;
+  }
+  if (firstSegment) {
+    if (isWakeOnlyFragment(transcript)) {
+      // The keyword spotter fires mid-phrase, so a pause after "Hey Local" can
+      // finalise a segment that holds only wake tokens (`Y LOCAL`, `MIND`). It
+      // is not a turn: keep capturing so the command in the next segment is not
+      // dropped.
+      return null;
+    }
+    // The segment that produced the wake may also contain pre-wake speech
+    // that reached the recognizer before the phrase, or only a fragment of the
+    // phrase (the keyword spotter fires mid-phrase). Locate the wake phrase
+    // anywhere and keep only what follows it; if there is no full phrase, fall
+    // back to the observed phrase tails.
+    final afterWake = detector.stripWakePhraseAnywhereText(transcript);
+    if (afterWake != null) {
+      return afterWake.isEmpty ? null : afterWake;
+    }
+    final remainder = stripLeadingWakeTokens(transcript);
+    if (remainder == null) {
+      return transcript.trim();
+    }
+    return remainder.isEmpty ? null : remainder;
+  }
+
+  final remainder = detector.stripWakePhraseText(transcript);
+  if (remainder != null) {
+    // A repeated wake phrase on its own is not a turn.
+    return remainder.isEmpty ? null : remainder;
+  }
+  return transcript.trim();
+}
+
 const _wakeTokens = {'hey', 'hay', 'hi', 'y', 'local', 'mind', 'localmind'};
 
 /// Token runs that may be consumed from the wake segment.
@@ -547,53 +613,14 @@ class _EngineRuntime {
 
     final firstSegment = _wakeSegmentPending;
     _wakeSegmentPending = false;
-    final normalized = PhraseWakeWordDetector.normalize(text);
-    if (normalized.isEmpty) {
-      // Nothing decodable; stay capturing for the next utterance.
-      return;
-    }
-
-    final String finalText;
-    if (firstSegment) {
-      // The segment that produced the wake may also contain pre-wake speech
-      // that reached the recognizer before the phrase, or only a fragment of
-      // the phrase (the keyword spotter fires mid-phrase). Locate the wake
-      // phrase anywhere and keep only what follows it; if there is no full
-      // phrase, fall back to the observed phrase tails.
-      final afterWake = _phraseDetector.stripWakePhraseAnywhereText(text);
-      if (afterWake != null) {
-        if (afterWake.isEmpty) {
-          return;
-        }
-        finalText = afterWake;
-      } else {
-        final remainder = stripLeadingWakeTokens(text);
-        if (remainder == null) {
-          if (normalized == 'find') {
-            // Observed ASR blip for the keyword-spotter pre-roll.
-            return;
-          }
-          finalText = text.trim();
-        } else if (remainder.isEmpty) {
-          return;
-        } else {
-          finalText = remainder;
-        }
-      }
-    } else {
-      final remainder = _phraseDetector.stripWakePhraseText(text);
-      if (remainder != null) {
-        if (remainder.isEmpty) {
-          // A repeated wake phrase on its own is not a turn.
-          return;
-        }
-        finalText = remainder;
-      } else {
-        finalText = text.trim();
-      }
-    }
-
-    if (finalText.isEmpty) {
+    final finalText = segmentTurnText(
+      text,
+      firstSegment: firstSegment,
+      detector: _phraseDetector,
+    );
+    if (finalText == null || finalText.isEmpty) {
+      // Nothing decodable or not a turn; stay capturing for the next
+      // utterance.
       return;
     }
     _emit(TranscriptFinal(finalText));

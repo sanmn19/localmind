@@ -46,10 +46,12 @@ final _modelsReady =
 
 /// A test-local "Stop." clip, synthesized once at collection time.
 ///
-/// The shared fixtures are never changed: the clip lives in the system temp
-/// directory and only its samples are kept. macOS `say`/`afconvert` mirror the
-/// commands in `tool/voice_fixtures.sh`.
-final Float32List? _stopSamples = _modelsReady ? _synthesizeStop() : null;
+/// The shared fixtures are never changed: the clips live in the system temp
+/// directory and only their samples are kept. macOS `say`/`afconvert` mirror
+/// the commands in `tool/voice_fixtures.sh`.
+final Float32List? _stopSamples = _modelsReady
+    ? _synthesizeClip('[[slnc 100]]Stop.')
+    : null;
 
 final String? _stopSkip = _stopSamples == null
     ? 'Needs macOS say/afconvert to synthesize a test-local "Stop" clip'
@@ -97,6 +99,61 @@ void main() {
       expect(
         stripLeadingWakeTokens('Hey LocalMind, mind the gap'),
         'mind the gap',
+      );
+    });
+
+    test('treats an all-wake-token segment as a fragment', () {
+      // A pause can split the phrase into any of these tails; none is a turn.
+      expect(isWakeOnlyFragment('Y LOCAL'), isTrue);
+      expect(isWakeOnlyFragment('HAY LOCAL'), isTrue);
+      expect(isWakeOnlyFragment('MIND'), isTrue);
+      expect(isWakeOnlyFragment('LOCAL'), isTrue);
+      // The observed keyword-spotter pre-roll blip.
+      expect(isWakeOnlyFragment('find'), isTrue);
+      // A command word makes it a real turn, even when it starts with a wake
+      // token.
+      expect(isWakeOnlyFragment('local weather'), isFalse);
+      expect(isWakeOnlyFragment('mind stop'), isFalse);
+      expect(isWakeOnlyFragment('stop'), isFalse);
+    });
+
+    test('drops pre-wake speech from the first segment', () {
+      final detector = PhraseWakeWordDetector();
+      // The pinned ASR only receives a sub-second slice before the wake inside
+      // the 2 s ring, so the combined side-talk fixture cannot reproduce this
+      // transcript end to end. The decision is covered directly.
+      expect(
+        segmentTurnText(
+          "WHAT'S THE WEATHER IN SAN FRANCISCO Y LOCAL MIND STOP",
+          firstSegment: true,
+          detector: detector,
+        ),
+        'STOP',
+      );
+      expect(
+        segmentTurnText('Y LOCAL', firstSegment: true, detector: detector),
+        isNull,
+      );
+      expect(
+        segmentTurnText('stop', firstSegment: true, detector: detector),
+        'stop',
+      );
+      // A repeated wake phrase on a later segment is not a turn either.
+      expect(
+        segmentTurnText(
+          'Y LOCAL MIND',
+          firstSegment: false,
+          detector: detector,
+        ),
+        isNull,
+      );
+      expect(
+        segmentTurnText(
+          'Y LOCAL MIND STOP',
+          firstSegment: false,
+          detector: detector,
+        ),
+        'STOP',
       );
     });
   });
@@ -157,14 +214,22 @@ void main() {
       'ignores side talk before the wake in ${mode.name} mode',
       () => _runContinuousScenario(
         mode,
-        _sideTalkStopSamples(),
+        _sideTalkStopSamples(mode),
         expected: 'stop',
+        exact: true,
         forbidden: const ['weather', 'francisco'],
       ),
       skip: _stopSkip,
       timeout: const Timeout(Duration(minutes: 3)),
     );
   }
+
+  test(
+    'suppresses a wake-only first segment split by a pause and keeps the stop',
+    _runSplitWakeScenario,
+    skip: _stopSkip,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }
 
 Future<void> _runEngineScenario(VoiceWakeMode mode) async {
@@ -264,6 +329,7 @@ Future<void> _runContinuousScenario(
   VoiceWakeMode mode,
   Float32List samples, {
   required String expected,
+  bool exact = false,
   List<String> forbidden = const [],
 }) async {
   final engine = SherpaVoiceEngine(
@@ -296,11 +362,19 @@ Future<void> _runContinuousScenario(
   final text = await finalCompleter.future.timeout(const Duration(seconds: 90));
   expect(errors, isEmpty, reason: 'the engine reported an error');
   final normalized = text.toLowerCase().trim();
-  expect(
-    normalized,
-    contains(expected),
-    reason: 'the continuous command was swallowed',
-  );
+  if (exact) {
+    expect(
+      normalized,
+      expected,
+      reason: 'the final must hold only the command',
+    );
+  } else {
+    expect(
+      normalized,
+      contains(expected),
+      reason: 'the continuous command was swallowed',
+    );
+  }
   // The engine owns stripping, including the keyword-spotter pre-roll tail;
   // no wake token should reach the final transcript.
   expect(normalized, isNot(contains('local')));
@@ -326,6 +400,93 @@ Future<void> _runContinuousScenario(
   expect(wakeIndex, greaterThanOrEqualTo(0));
   expect(speechIndex, greaterThan(wakeIndex));
   expect(finalIndex, greaterThan(speechIndex));
+}
+
+/// Keyword mode: the wake fixture cut after "Hey Local", a pause, then "Stop.".
+///
+/// The keyword spotter still fires on the truncated phrase inside the pause,
+/// and the pause exceeds VAD's minSilenceSeconds, so the recognizer finalises a
+/// wake-only first segment (`Y LOCAL`) before the command arrives. The engine
+/// must suppress that segment and keep capturing; otherwise the command is
+/// dropped.
+Future<void> _runSplitWakeScenario() async {
+  final engine = SherpaVoiceEngine(
+    config: _config(VoiceWakeMode.keywordSpotter),
+    nativeLibraryPath: _nativeLibraryDir(),
+  );
+  addTearDown(engine.dispose);
+
+  final events = <VoiceEngineEvent>[];
+  final errors = <String>[];
+  final finals = <String>[];
+  final finalCompleter = Completer<String>();
+  final subscription = engine.events.listen((event) {
+    events.add(event);
+    switch (event) {
+      case VoiceEngineError(:final message):
+        errors.add(message);
+      case TranscriptFinal(:final text):
+        finals.add(text);
+        if (!finalCompleter.isCompleted) {
+          finalCompleter.complete(text);
+        }
+      default:
+        break;
+    }
+  });
+  addTearDown(subscription.cancel);
+
+  await engine.start();
+  _feedSamples(engine, _splitWakeStopSamples());
+
+  final text = await finalCompleter.future.timeout(const Duration(seconds: 90));
+  expect(errors, isEmpty, reason: 'the engine reported an error');
+  expect(
+    text.toLowerCase().trim(),
+    'stop',
+    reason: 'the wake-only segment swallowed the command',
+  );
+
+  // The pause must really split the wake phrase; otherwise this test proves
+  // nothing about the wake-only gate.
+  expect(
+    events.whereType<SpeechEnded>().length,
+    greaterThanOrEqualTo(2),
+    reason: 'the pause was supposed to finalise a wake-only first segment',
+  );
+  final firstSegmentEnd = events.indexWhere((event) => event is SpeechEnded);
+  final firstPartials = events
+      .take(firstSegmentEnd)
+      .whereType<TranscriptPartial>()
+      .map((event) => PhraseWakeWordDetector.normalize(event.text));
+  expect(
+    firstPartials,
+    anyElement(
+      predicate<String>(
+        (text) =>
+            text.isNotEmpty &&
+            text
+                .split(' ')
+                .every(
+                  const {
+                    'hey',
+                    'hay',
+                    'hi',
+                    'y',
+                    'local',
+                    'mind',
+                    'localmind',
+                  }.contains,
+                ),
+      ),
+    ),
+    reason: 'the first segment should have held only wake tokens',
+  );
+  expect(
+    finals.map((text) => text.toLowerCase().trim()).toList(),
+    ['stop'],
+    reason: 'the wake-only segment must not become a turn',
+  );
 }
 
 /// Feeds [samples] in 20 ms frames, then 2 s of silence for the endpoint.
@@ -380,16 +541,40 @@ Float32List _delayedStopSamples() {
   return _concat(silence, _continuousStopSamples());
 }
 
-/// Side conversation, a VAD-detectable pause, then "Hey LocalMind, stop".
+/// "Hey, local" from the committed fixture, a pause, then "Stop.".
 ///
-/// The weather fixture stands in for pre-wake talk; if its segment end does
-/// not clear the pre-roll, or the wake phrase is not located inside the final,
-/// the leaked words would reach the turn.
-Float32List _sideTalkStopSamples() {
+/// The wake fixture is cut where the streaming ASR finalises exactly `Y LOCAL`
+/// (the observed truncated "Hey Local"); the cut point was probed against the
+/// pinned model, not picked from the waveform. The pause is longer than VAD's
+/// 0.5 s `minSilenceSeconds`, so the first segment ends on that wake-only
+/// transcript before the command arrives, while the keyword spotter's chunk
+/// lookahead still fires inside the pause.
+Float32List _splitWakeStopSamples() {
+  final hey = readWav16kMono(File(_heyWav).readAsBytesSync()).samples;
+  final wakeOnly = Float32List.fromList(Float32List.sublistView(hey, 0, 22000));
+  final pause = Float32List(16000 * 700 ~/ 1000);
+  return _concat(_concat(wakeOnly, pause), _stopSamples!);
+}
+
+/// Side conversation running into the wake phrase, then "Stop".
+///
+/// Keyword mode uses a 0.4 s gap, below VAD's 0.5 s `minSilenceSeconds`, so the
+/// side talk and the wake share one VAD segment and no armed segment end can
+/// clear the ring. The engine must still emit only `STOP`.
+///
+/// The pinned ASR only receives the last ~0.4 s of the weather tail inside the
+/// 2 s ring and drops that partial word, so this fixture cannot reproduce the
+/// pre-wake transcript end to end; the anywhere-strip decision it feeds is
+/// covered directly by the `segmentTurnText` test. Phrase mode cannot wake on a
+/// phrase embedded in an ongoing utterance (its detector is anchored at the
+/// start of the partial), so it keeps a 0.7 s gap and relies on the armed
+/// transcriber reset to drop the side-talk segment.
+Float32List _sideTalkStopSamples(VoiceWakeMode mode) {
   final sideTalk = _trimSilence(
     readWav16kMono(File(_weatherWav).readAsBytesSync()).samples,
   );
-  final pause = Float32List(16000 * 700 ~/ 1000);
+  final gapMilliseconds = mode == VoiceWakeMode.keywordSpotter ? 400 : 700;
+  final pause = Float32List(16000 * gapMilliseconds ~/ 1000);
   return _concat(_concat(sideTalk, pause), _continuousStopSamples());
 }
 
@@ -419,9 +604,9 @@ Float32List _trimSilence(Float32List samples) {
   return Float32List.sublistView(samples, first, last + 1);
 }
 
-/// Synthesizes a test-local "Stop." clip with the same tools as the fixture
-/// script. Returns null when the tools are unavailable.
-Float32List? _synthesizeStop() {
+/// Synthesizes a test-local clip with the same tools as the fixture script.
+/// Returns null when the tools are unavailable.
+Float32List? _synthesizeClip(String text) {
   if (!Platform.isMacOS) {
     return null;
   }
@@ -431,16 +616,16 @@ Float32List? _synthesizeStop() {
     return null;
   }
 
-  final tempDir = Directory.systemTemp.createTempSync('voice_engine_stop_');
+  final tempDir = Directory.systemTemp.createTempSync('voice_engine_tts_');
   try {
-    final aiff = '${tempDir.path}/stop.aiff';
-    final wav = '${tempDir.path}/stop.wav';
+    final aiff = '${tempDir.path}/clip.aiff';
+    final wav = '${tempDir.path}/clip.wav';
     final synth = Process.runSync(say.path, [
       '-v',
       'Samantha',
       '-o',
       aiff,
-      '[[slnc 100]]Stop.',
+      text,
     ]);
     if (synth.exitCode != 0) {
       return null;
