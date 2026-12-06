@@ -56,7 +56,8 @@ asks the questions, and attributes each answer.
 
 - Cloud speech recognition or cloud TTS, including "fallback when offline".
 - An always-on hotword while voice mode is off.
-- Voice approval of tool calls in v1; approvals stay on screen.
+- Per-call approval dialogs inside voice mode; the session auto-approves tools
+  as described above.
 - Diarizing arbitrary meetings of unenrolled speakers.
 - Music ducking beyond normal audio focus.
 - A dedicated quiz UI on the phone; the quiz is prompt/tool driven.
@@ -229,9 +230,9 @@ same session state as the phone overlay.
 Voice turns are ordinary messages in the active chat, so history, search,
 export and cloud-sync rules are unchanged. The reply streams into the chat while
 its sentences are spoken. Markdown/code is stripped by the existing TTS text
-processor. Tool calls keep the current on-screen approval flow; the overlay
-shows the card and speaks a short summary. Voice approval of tools is out of
-scope for v1.
+processor. Tool calls are auto-approved for the voice session; the overlay and
+the car status show a compact tool-activity line and the transcript logs each
+call. Outside voice mode the normal approval flow is unchanged.
 
 ### UI
 
