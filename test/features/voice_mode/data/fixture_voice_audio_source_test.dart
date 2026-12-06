@@ -89,6 +89,15 @@ void main() {
     expect(received.length, lessThan(50));
   });
 
+  test('stop completes when the stream was never listened to', () async {
+    final source = FixtureVoiceAudioSource([
+      _writeWav(tempDir, _ramp(1600)),
+    ], realTime: true);
+
+    await source.start();
+    await source.stop().timeout(const Duration(seconds: 1));
+  });
+
   test('inserts 300 ms of silence between files', () async {
     final source = FixtureVoiceAudioSource([
       _writeWav(tempDir, _ramp(1600), name: 'a.wav'),
