@@ -54,11 +54,20 @@ void main() {
     }
 
     expect(sawPartial, isTrue, reason: 'partial should fill while streaming');
+    // Observed with the pinned model: the partial ends at
+    // "S THE WEATHERINE SAN FRA", while finalize decodes the 0.5 s tail
+    // padding into "S THE WEATHERINE SAN FRANCISCO". Without the padding
+    // finalize returns the partial unchanged, so require the growth.
     final partial = transcriber.partial;
     expect(partial.toLowerCase(), contains('weather'));
 
     final finalText = transcriber.finalize();
     expect(finalText.toLowerCase(), contains('weather'));
+    expect(
+      finalText.length,
+      greaterThan(partial.length),
+      reason: 'finalize must decode the padded tail, not echo the partial',
+    );
     expect(
       finalText.toLowerCase(),
       contains(partial.toLowerCase()),
