@@ -39,6 +39,29 @@ void main() {
       expect(detector.acceptTranscript('hi local mind, are you there'), isTrue);
     });
 
+    test('accepts the ASR\'s observed truncated "Y LOCAL MIND" prefix', () {
+      // The pinned streaming ASR drops the leading "he" on hey_localmind.wav.
+      // This is the observed variant accepted by the phrase-mode engine test.
+      expect(detector.acceptTranscript('Y LOCAL MIND'), isTrue);
+      expect(
+        detector.acceptTranscript('y local mind what is the weather'),
+        isTrue,
+      );
+      // A reused recognizer spells the same sound "HAY LOCAL MIND".
+      expect(detector.acceptTranscript('HAY LOCAL MIND'), isTrue);
+      expect(detector.acceptTranscript('they local mind'), isFalse);
+      expect(detector.acceptTranscript('y local mindx'), isFalse);
+    });
+
+    test('stripWakePhrase returns the remainder or null', () {
+      expect(detector.stripWakePhrase('y local mind'), '');
+      expect(
+        detector.stripWakePhrase('Hey LocalMind, what is the weather'),
+        'what is the weather',
+      );
+      expect(detector.stripWakePhrase('what is the weather'), isNull);
+    });
+
     test('ignores transcripts without the wake phrase', () {
       expect(detector.acceptTranscript('what is the weather'), isFalse);
       expect(detector.acceptTranscript('hey there'), isFalse);

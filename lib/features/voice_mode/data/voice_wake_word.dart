@@ -39,29 +39,47 @@ abstract class WakeWordDetector {
 /// Matches the wake phrase in transcripts produced by the streaming ASR.
 ///
 /// This is the fallback for devices where the keyword spotter cannot be
-/// loaded. It matches only the four prefixes below, and is **not validated
-/// end-to-end**: the pinned streaming ASR can drop the leading "he" and
-/// transcribe the canonical `hey_localmind.wav` fixture as "Y LOCAL MIND"
-/// (normalised to `y local mind`), which matches none of them. Before enabling
-/// [VoiceWakeMode.phrase] on a device, Task 6/11 must test it against real
-/// microphone/VAD audio and add the observed ASR variants deliberately.
+/// loaded. Besides the spoken variants ("hey/hi localmind", "hey/hi local
+/// mind") it accepts the observed ASR spellings `y local mind` and
+/// `hay local mind`: a fresh recognizer drops the leading "he" on the
+/// canonical `hey_localmind.wav` fixture, while a reused one spells the
+/// homophone "HEY" as "HAY". Those aliases were added deliberately after an
+/// end-to-end run and keep [VoiceWakeMode.phrase] testable across turns; they
+/// do not widen the keyword-spotter trigger, which still fires on the
+/// "Hey Local" prefix.
 class PhraseWakeWordDetector {
   static const _prefixes = [
     'hey localmind',
     'hey local mind',
     'hi localmind',
     'hi local mind',
+    'hay localmind',
+    'hay local mind',
+    'y local mind',
   ];
 
   /// Whether [transcript] starts with one of the wake phrases.
   bool acceptTranscript(String transcript) {
+    return stripWakePhrase(transcript) != null;
+  }
+
+  /// Returns the text after the wake phrase, or `null` when [transcript] does
+  /// not start with one.
+  ///
+  /// The wake phrase itself yields an empty string, which lets callers tell a
+  /// wake-only utterance apart from one that also carries a question. The
+  /// returned remainder is normalized like [normalize].
+  String? stripWakePhrase(String transcript) {
     final normalized = normalize(transcript);
     for (final prefix in _prefixes) {
-      if (normalized == prefix || normalized.startsWith('$prefix ')) {
-        return true;
+      if (normalized == prefix) {
+        return '';
+      }
+      if (normalized.startsWith('$prefix ')) {
+        return normalized.substring(prefix.length + 1).trim();
       }
     }
-    return false;
+    return null;
   }
 
   /// Lowercases [text], turns punctuation and other separators into spaces,
