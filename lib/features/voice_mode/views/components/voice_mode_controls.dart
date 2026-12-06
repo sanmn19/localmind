@@ -6,11 +6,16 @@ import '../../voice_mode_palette.dart';
 
 /// Bottom control bar for voice mode overlay:
 /// optional screenshot-include toggle, end-call button, primary mic action.
+///
+/// The local hands-free loop replaces the platform mic action with a Mute
+/// toggle and labels the red call-end control Stop. There is no Send action in
+/// the loop: turns end on silence and are sent by the session controller.
 class VoiceModeControls extends StatelessWidget {
   final VoiceModePhase phase;
   final bool hasPendingScreenshot;
   final bool excludeScreenshot;
   final bool isMuted;
+  final bool isLoop;
   final VoidCallback onEnd;
   final VoidCallback onToggleExcludeScreenshot;
   final VoidCallback onToggleMute;
@@ -24,6 +29,7 @@ class VoiceModeControls extends StatelessWidget {
     required this.onToggleExcludeScreenshot,
     required this.onToggleMute,
     required this.onTapCenter,
+    this.isLoop = false,
     this.hasPendingScreenshot = false,
     this.excludeScreenshot = false,
   });
@@ -31,6 +37,34 @@ class VoiceModeControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = VoiceModePalette.accentFor(
+      VoiceModePhase.listening,
+      isDark: isDark,
+    );
+
+    if (isLoop) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            _EndCallButton(onTap: onEnd, label: 'Stop'),
+            _PillControl(
+              icon: isMuted
+                  ? HugeIcons.strokeRoundedMicOff02
+                  : HugeIcons.strokeRoundedMic01,
+              label: isMuted ? 'Unmute' : 'Mute',
+              isActive: isMuted,
+              activeColor: accent,
+              onTap: onToggleMute,
+            ),
+            // Balances the 68px stop control so Mute stays centered.
+            const SizedBox(width: 68, height: 68),
+          ],
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
@@ -74,12 +108,14 @@ class VoiceModeControls extends StatelessWidget {
 
 class _EndCallButton extends StatelessWidget {
   final VoidCallback onTap;
+  final String? label;
 
-  const _EndCallButton({required this.onTap});
+  const _EndCallButton({required this.onTap, this.label});
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final button = GestureDetector(
       onTap: onTap,
       child: Container(
         width: 68,
@@ -103,6 +139,26 @@ class _EndCallButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    if (label == null) return button;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button,
+        const SizedBox(height: 4),
+        Text(
+          label!,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.2,
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.55)
+                : Colors.black.withValues(alpha: 0.5),
+          ),
+        ),
+      ],
     );
   }
 }

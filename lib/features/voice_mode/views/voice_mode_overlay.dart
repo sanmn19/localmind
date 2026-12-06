@@ -147,7 +147,17 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
   }
 
   void _handleCenterAction() {
-    final phase = ref.read(voiceModeProvider).phase;
+    final state = ref.read(voiceModeProvider);
+    if (state.isLoopSession) {
+      // The loop's primary action is Mute (its own control). Tapping the orb
+      // retries a failed session or a wake timeout; it never sends.
+      if (state.phase == VoiceModePhase.error && !state.requiresModels) {
+        ref.read(voiceModeProvider.notifier).startListening();
+      }
+      return;
+    }
+
+    final phase = state.phase;
 
     switch (phase) {
       case VoiceModePhase.listening:
@@ -231,6 +241,14 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(voiceModeProvider);
+    final isLoop = state.isLoopSession;
+    final showWakeHint =
+        isLoop &&
+        state.isActive &&
+        state.phase == VoiceModePhase.idle &&
+        !state.requiresModels;
+    final showToolWarning = isLoop && state.isActive && !state.requiresModels;
+    final showModelPrompt = isLoop && state.requiresModels;
     final activeModelSupportsVision =
         ref.watch(activeChatTargetProvider).selectedModel?.supportsVision ??
         false;
@@ -347,6 +365,11 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                           ],
                         ),
                       ),
+                      if (showToolWarning)
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
+                          child: _ToolWarningBanner(),
+                        ),
                       if (showInlineModelPicker) ...[
                         Expanded(
                           child: LayoutBuilder(
@@ -374,11 +397,23 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 32,
                                       ),
-                                      child: _StreamingTranscript(
-                                        phase: state.phase,
-                                        transcript: state.transcript,
-                                        response: state.response,
-                                        error: state.error,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (showWakeHint) ...[
+                                            const _WakeHint(),
+                                            const SizedBox(height: 12),
+                                          ],
+                                          if (showModelPrompt)
+                                            const _VoiceModelDownloadPrompt()
+                                          else
+                                            _StreamingTranscript(
+                                              phase: state.phase,
+                                              transcript: state.transcript,
+                                              response: state.response,
+                                              error: state.error,
+                                            ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -396,35 +431,69 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                         ),
                         const SizedBox(height: 10),
                       ] else ...[
-                        const Spacer(flex: 2),
-                        GestureDetector(
-                          onTap: _handleCenterAction,
-                          child: VoiceVisualizer(
-                            phase: state.phase,
-                            micLevel: state.micLevel,
-                            responseProgress: responseProgress,
-                            size: orbSize,
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              // Keep the orb and transcript inside a scrollable
+                              // middle so small windows and the model prompt can
+                              // never overflow the controls.
+                              final compactOrbSize =
+                                  (constraints.maxHeight * 0.62).clamp(
+                                    120.0,
+                                    orbSize,
+                                  );
+                              return SingleChildScrollView(
+                                physics: const ClampingScrollPhysics(),
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight: constraints.maxHeight,
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      GestureDetector(
+                                        onTap: _handleCenterAction,
+                                        child: VoiceVisualizer(
+                                          phase: state.phase,
+                                          micLevel: state.micLevel,
+                                          responseProgress: responseProgress,
+                                          size: compactOrbSize,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 28),
+                                      if (showWakeHint) ...[
+                                        const _WakeHint(),
+                                        const SizedBox(height: 16),
+                                      ],
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 32,
+                                        ),
+                                        child: showModelPrompt
+                                            ? const _VoiceModelDownloadPrompt()
+                                            : _StreamingTranscript(
+                                                phase: state.phase,
+                                                transcript: state.transcript,
+                                                response: state.response,
+                                                error: state.error,
+                                              ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ),
-                        const SizedBox(height: 28),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 32),
-                          child: _StreamingTranscript(
-                            phase: state.phase,
-                            transcript: state.transcript,
-                            response: state.response,
-                            error: state.error,
-                          ),
-                        ),
-                        const Spacer(flex: 3),
                         const Padding(
-                          padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+                          padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
                           child: Center(child: VoiceTargetChip()),
                         ),
                       ],
 
                       VoiceModeControls(
                         phase: state.phase,
+                        isLoop: isLoop,
                         hasPendingScreenshot:
                             state.screenshotPending &&
                             activeModelSupportsVision,
@@ -645,6 +714,157 @@ class _StreamingTranscript extends ConsumerWidget {
       transcript: transcript,
       response: streamed,
       error: error,
+    );
+  }
+}
+
+/// The wake-phrase prompt shown while the loop is armed.
+class _WakeHint extends StatelessWidget {
+  const _WakeHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = VoiceModePalette.accentFor(
+      VoiceModePhase.idle,
+      isDark: isDark,
+    );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        HugeIcon(icon: HugeIcons.strokeRoundedMic01, size: 14, color: accent),
+        const SizedBox(width: 8),
+        Text(
+          'Say Hey LocalMind',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.2,
+            color: accent.withValues(alpha: 0.9),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Persistent reminder that the voice session approves tool calls itself.
+class _ToolWarningBanner extends StatelessWidget {
+  const _ToolWarningBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const warning = Color(0xFFF59E0B);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: warning.withValues(alpha: isDark ? 0.12 : 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: warning.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        children: [
+          const HugeIcon(
+            icon: HugeIcons.strokeRoundedAlert02,
+            size: 14,
+            color: warning,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Voice mode runs tools automatically',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+                color: warning.withValues(alpha: isDark ? 0.95 : 0.9),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Prompt shown on Android when the local loop models are not installed.
+class _VoiceModelDownloadPrompt extends StatelessWidget {
+  const _VoiceModelDownloadPrompt();
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final foreground = isDark ? Colors.white : const Color(0xFF25243A);
+    final accent = VoiceModePalette.accentFor(
+      VoiceModePhase.idle,
+      isDark: isDark,
+    );
+
+    return Container(
+      key: const ValueKey('voice-model-download-prompt'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : Colors.black.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.06),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HugeIcon(
+            icon: HugeIcons.strokeRoundedDownload04,
+            size: 26,
+            color: accent,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Download voice models to use hands-free mode',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: foreground.withValues(alpha: 0.86),
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Audio stays on this phone.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: foreground.withValues(alpha: 0.5),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () {
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Voice model downloads arrive in the model manager.',
+                  ),
+                ),
+              );
+            },
+            child: Text(
+              'Open voice models',
+              style: TextStyle(color: accent, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

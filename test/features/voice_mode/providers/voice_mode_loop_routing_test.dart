@@ -1,0 +1,293 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localmind/core/models/enums.dart';
+import 'package:localmind/features/chat/providers/chat_notifier.dart';
+import 'package:localmind/features/chat/providers/model_selection_providers.dart';
+import 'package:localmind/features/servers/data/models/server.dart';
+import 'package:localmind/features/stt/providers/stt_providers.dart';
+import 'package:localmind/features/tts/providers/tts_providers.dart';
+import 'package:localmind/features/voice_mode/data/voice_audio_source.dart';
+import 'package:localmind/features/voice_mode/data/voice_chat_gateway.dart';
+import 'package:localmind/features/voice_mode/data/voice_engine.dart';
+import 'package:localmind/features/voice_mode/data/voice_speech_output.dart';
+import 'package:localmind/features/voice_mode/providers/voice_mode_provider.dart';
+import 'package:localmind/features/voice_mode/providers/voice_session_controller.dart';
+import 'package:localmind/features/voice_mode/providers/voice_session_providers.dart';
+import 'package:localmind/services/voice_feedback_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late List<_FakeVoiceSessionController> controllers;
+
+  ProviderContainer buildContainer() {
+    return ProviderContainer(
+      overrides: [
+        sttProvider.overrideWith(_StubSttNotifier.new),
+        chatProvider.overrideWith(_StubChatNotifier.new),
+        ttsProvider.overrideWith(_StubTtsNotifier.new),
+        activeChatTargetProvider.overrideWithValue(_readyTarget),
+        voiceFeedbackProvider.overrideWithValue(_NoopVoiceFeedbackService()),
+        voiceLoopSupportedProvider.overrideWithValue(true),
+        voiceLoopAvailableProvider.overrideWithValue(const AsyncData(true)),
+        voiceSessionControllerProvider.overrideWith(
+          (ref) => controllers.removeAt(0),
+        ),
+      ],
+    );
+  }
+
+  setUp(() {
+    controllers = [
+      _FakeVoiceSessionController(),
+      _FakeVoiceSessionController(),
+    ];
+  });
+
+  test(
+    'a terminal loop failure is replaced by a fresh controller on retry',
+    () async {
+      final container = buildContainer();
+      addTearDown(container.dispose);
+      final first = controllers[0];
+      final second = controllers[1];
+      final notifier = container.read(voiceModeProvider.notifier);
+
+      notifier.startSession();
+      await _flush();
+      expect(first.startCalls, 1);
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.idle);
+
+      first.emitError(restartable: false);
+      await _flush();
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.error);
+      expect(first.stopCalls, 1);
+
+      await notifier.startListening();
+      await _flush();
+
+      expect(second.startCalls, 1);
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.idle);
+    },
+  );
+
+  test(
+    'a wake timeout re-arms the same controller without a restart',
+    () async {
+      final container = buildContainer();
+      addTearDown(container.dispose);
+      final first = controllers[0];
+      final second = controllers[1];
+      final notifier = container.read(voiceModeProvider.notifier);
+
+      notifier.startSession();
+      await _flush();
+      first.emitError(restartable: true);
+      await _flush();
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.error);
+      expect(first.stopCalls, 0);
+
+      await notifier.startListening();
+      await _flush();
+
+      expect(first.interruptCalls, 1);
+      expect(second.startCalls, 0);
+    },
+  );
+
+  test(
+    'mute and end drive the loop controller, not the platform path',
+    () async {
+      final container = buildContainer();
+      addTearDown(container.dispose);
+      final first = controllers[0];
+      final notifier = container.read(voiceModeProvider.notifier);
+
+      notifier.startSession();
+      await _flush();
+
+      notifier.toggleMute();
+      expect(first.muted, [true]);
+      expect(container.read(voiceModeProvider).isMuted, isTrue);
+
+      await notifier.endSession();
+      expect(first.stopCalls, 1);
+      expect(container.read(voiceModeProvider).isActive, isFalse);
+    },
+  );
+}
+
+Future<void> _flush() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+final _readyTarget = ActiveChatTarget(
+  server: Server(
+    id: 'remote',
+    name: 'Remote',
+    type: ServerType.ollama,
+    host: '127.0.0.1',
+    port: 11434,
+    createdAt: DateTime.utc(2026, 8, 13),
+    lastConnectedAt: DateTime.utc(2026, 8, 13),
+    status: ConnectionStatus.connected,
+  ),
+  selectedModel: null,
+  effectiveModelId: 'default',
+  modelLabel: 'Default model',
+);
+
+class _FakeVoiceSessionController extends VoiceSessionController {
+  _FakeVoiceSessionController()
+    : super(
+        audio: _FakeAudioSource(),
+        engine: _FakeVoiceEngine(),
+        chat: _FakeChatGateway(),
+        speech: _FakeSpeechOutput(),
+      );
+
+  final _snapshots = StreamController<VoiceSessionSnapshot>.broadcast(
+    sync: true,
+  );
+  var _snapshot = const VoiceSessionSnapshot(phase: VoiceSessionPhase.armed);
+  var _restartable = false;
+  var startCalls = 0;
+  var stopCalls = 0;
+  var interruptCalls = 0;
+  final muted = <bool>[];
+
+  @override
+  Stream<VoiceSessionSnapshot> get snapshots => _snapshots.stream;
+
+  @override
+  VoiceSessionSnapshot get snapshot => _snapshot;
+
+  @override
+  bool get isRestartableError => _restartable;
+
+  @override
+  Future<void> start() async {
+    startCalls++;
+    _restartable = false;
+    _snapshot = const VoiceSessionSnapshot(phase: VoiceSessionPhase.armed);
+    _snapshots.add(_snapshot);
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _snapshots.close();
+  }
+
+  @override
+  Future<void> interrupt() async {
+    interruptCalls++;
+    _restartable = false;
+    _snapshot = const VoiceSessionSnapshot(phase: VoiceSessionPhase.armed);
+    _snapshots.add(_snapshot);
+  }
+
+  @override
+  void setMuted(bool value) {
+    muted.add(value);
+    _snapshot = VoiceSessionSnapshot(phase: _snapshot.phase, isMuted: value);
+    _snapshots.add(_snapshot);
+  }
+
+  void emitError({required bool restartable}) {
+    _restartable = restartable;
+    _snapshot = VoiceSessionSnapshot(
+      phase: VoiceSessionPhase.error,
+      error: restartable ? "I didn't catch that. Please try again." : 'boom',
+    );
+    _snapshots.add(_snapshot);
+  }
+}
+
+class _FakeAudioSource implements VoiceAudioSource {
+  @override
+  Stream<VoiceAudioFrame> get frames => const Stream.empty();
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
+class _FakeVoiceEngine implements VoiceEngine {
+  @override
+  Stream<VoiceEngineEvent> get events => const Stream.empty();
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  void accept(Float32List samples) {}
+
+  @override
+  void reset() {}
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _FakeChatGateway implements VoiceChatGateway {
+  @override
+  Stream<String> send(String text) => const Stream.empty();
+
+  @override
+  Future<void> cancel() async {}
+}
+
+class _FakeSpeechOutput implements VoiceSpeechOutput {
+  @override
+  Future<void> speakAndWait(String text) async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
+class _StubSttNotifier extends SttNotifier {
+  @override
+  SttState build() => const SttState();
+}
+
+class _StubChatNotifier extends ChatNotifier {
+  @override
+  ChatState build() => const ChatState();
+}
+
+class _StubTtsNotifier extends TtsNotifier {
+  @override
+  TtsState build() => const TtsState();
+}
+
+class _NoopVoiceFeedbackService implements VoiceFeedbackService {
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  Future<void> playConnected() async {}
+
+  @override
+  Future<void> playDisconnected() async {}
+
+  @override
+  Future<void> playGenerating() async {}
+
+  @override
+  Future<void> playListening() async {}
+
+  @override
+  Future<void> preload() async {}
+}

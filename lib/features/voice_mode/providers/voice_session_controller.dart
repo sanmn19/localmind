@@ -137,6 +137,12 @@ class VoiceSessionController {
     isMuted: _isMuted,
   );
 
+  /// Whether the current error is a wake timeout that [interrupt] can clear.
+  ///
+  /// Engine, audio, chat and speech failures are terminal and need a new
+  /// controller; calling [interrupt] on those is a no-op.
+  bool get isRestartableError => _restartableError && !_terminal;
+
   /// Starts the engine and audio source and begins listening for the wake word.
   ///
   /// A failed start is terminal: the controller stays in

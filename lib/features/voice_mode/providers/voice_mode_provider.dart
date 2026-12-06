@@ -10,6 +10,8 @@ import '../../chat/providers/chat_providers.dart';
 import '../../stt/providers/stt_providers.dart';
 import '../../stt/utils/stt_error_messages.dart';
 import '../../tts/providers/tts_providers.dart';
+import 'voice_session_controller.dart';
+import 'voice_session_providers.dart';
 
 /// The phase of the voice-to-voice conversation loop.
 enum VoiceModePhase {
@@ -54,6 +56,14 @@ class VoiceModeState {
   /// send entirely.
   final bool excludeScreenshot;
 
+  /// True when this session runs the local hands-free loop instead of the
+  /// platform speech recognizer.
+  final bool isLoopSession;
+
+  /// True when the Android loop cannot run because its models are not
+  /// installed. The overlay shows the download prompt instead of the wake hint.
+  final bool requiresModels;
+
   const VoiceModeState({
     this.isActive = false,
     this.phase = VoiceModePhase.idle,
@@ -64,6 +74,8 @@ class VoiceModeState {
     this.micLevel = 0,
     this.screenshotPending = false,
     this.excludeScreenshot = false,
+    this.isLoopSession = false,
+    this.requiresModels = false,
   });
 
   VoiceModeState copyWith({
@@ -77,6 +89,8 @@ class VoiceModeState {
     double? micLevel,
     bool? screenshotPending,
     bool? excludeScreenshot,
+    bool? isLoopSession,
+    bool? requiresModels,
   }) {
     return VoiceModeState(
       isActive: isActive ?? this.isActive,
@@ -88,6 +102,8 @@ class VoiceModeState {
       micLevel: micLevel ?? this.micLevel,
       screenshotPending: screenshotPending ?? this.screenshotPending,
       excludeScreenshot: excludeScreenshot ?? this.excludeScreenshot,
+      isLoopSession: isLoopSession ?? this.isLoopSession,
+      requiresModels: requiresModels ?? this.requiresModels,
     );
   }
 }
@@ -106,6 +122,15 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
   int _listenAttempt = 0;
   String? _assistantScreenshotPath;
 
+  /// True while the session runs the local hands-free loop.
+  bool _loopSession = false;
+  int _loopAttempt = 0;
+  VoiceSessionController? _controller;
+  StreamSubscription<VoiceSessionSnapshot>? _snapshotSubscription;
+  StreamSubscription<Object>? _audioErrorSubscription;
+
+  bool get _loopSupported => ref.read(voiceLoopSupportedProvider);
+
   @override
   VoiceModeState build() {
     // A server or genuinely loaded model can become available while the voice
@@ -122,9 +147,10 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     });
 
     // Listen to STT errors and show them directly on the voice screen. The
-    // raw code is kept in state and localized by the view.
+    // raw code is kept in state and localized by the view. The local loop has
+    // its own failures through the session snapshots.
     ref.listen<String?>(sttProvider.select((s) => s.error), (previous, next) {
-      if (!_active || next == null) return;
+      if (!_active || _loopSupported || next == null) return;
       state = state.copyWith(phase: VoiceModePhase.error, error: next);
       ref.read(voiceFeedbackProvider).playDisconnected();
     });
@@ -146,11 +172,20 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
   void startSession({String? assistantScreenshotPath}) {
     _active = true;
     _assistantScreenshotPath = assistantScreenshotPath;
+    final loopSession = _loopSupported;
+    _loopSession = loopSession;
     state = VoiceModeState(
       isActive: true,
       phase: VoiceModePhase.idle,
       screenshotPending: assistantScreenshotPath != null,
+      isLoopSession: loopSession,
     );
+
+    if (loopSession) {
+      unawaited(_startLoopSession());
+      return;
+    }
+
     if (!_ensureChatTarget()) return;
     ref.read(voiceFeedbackProvider).playConnected();
     // Auto-start listening.
@@ -165,6 +200,10 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
   /// Start listening for user speech.
   Future<void> startListening() async {
     if (!_active || !ref.mounted) return;
+    if (_loopSupported) {
+      await _startLoopListening();
+      return;
+    }
     final attempt = ++_listenAttempt;
     if (!_ensureChatTarget()) return;
 
@@ -254,6 +293,9 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
   /// assistant's screen snapshot) to the chat. The overlay transitions to
   /// the conversation thread once this runs.
   Future<void> stopListeningAndSend() async {
+    // The hands-free loop owns its turns; only the platform recognizer path
+    // hands a composed message to the chat here.
+    if (_loopSupported || _loopSession) return;
     if (!_active || !ref.mounted) return;
     _listenAttempt++;
 
@@ -323,15 +365,37 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
 
   /// Toggle mute (pause listening without ending session).
   void toggleMute() {
+    if (_loopSession) {
+      final muted = !state.isMuted;
+      _controller?.setMuted(muted);
+      state = state.copyWith(isMuted: muted);
+      return;
+    }
     state = state.copyWith(isMuted: !state.isMuted);
   }
 
   /// End the entire voice session and reset everything.
   Future<void> endSession() async {
+    final wasLoop = _loopSession;
     _active = false;
+    _loopSession = false;
+    _loopAttempt++;
     _listenAttempt++;
     _isSendingTranscript = false;
 
+    if (wasLoop) {
+      await _endLoopSession();
+    } else {
+      await _endLegacySession();
+    }
+
+    _deleteAssistantScreenshot();
+    if (ref.mounted) {
+      state = const VoiceModeState();
+    }
+  }
+
+  Future<void> _endLegacySession() async {
     // Cancel speech recognition before releasing the microphone service so
     // the recognizer never continues using an already-stopped FGS.
     try {
@@ -363,11 +427,237 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     } catch (e) {
       Log.error('Voice mode TTS stop error: $e');
     }
+  }
 
-    _deleteAssistantScreenshot();
+  Future<void> _endLoopSession() async {
+    await _teardownLoop();
     if (ref.mounted) {
-      state = const VoiceModeState();
+      ref.read(voiceFeedbackProvider).playDisconnected();
     }
+  }
+
+  // ──────────────────────────────────────────────────────
+  // Local hands-free loop
+  // ──────────────────────────────────────────────────────
+
+  Future<void> _startLoopSession() async {
+    // A second startSession without endSession still begins from a clean
+    // controller and engine.
+    if (_controller != null || _snapshotSubscription != null) {
+      await _teardownLoop(releaseTts: false);
+    }
+    if (!_active || !ref.mounted) return;
+
+    final available = await ref.read(voiceLoopAvailableProvider.future);
+    if (!_active || !ref.mounted) return;
+    if (!available) {
+      state = state.copyWith(
+        isActive: true,
+        phase: VoiceModePhase.error,
+        requiresModels: true,
+        isLoopSession: true,
+        error: 'Download voice models to use hands-free mode.',
+        micLevel: 0,
+      );
+      ref.read(voiceFeedbackProvider).playDisconnected();
+      return;
+    }
+
+    if (!_ensureChatTarget()) return;
+    if (!_active || !ref.mounted) return;
+    ref.read(voiceFeedbackProvider).playConnected();
+    await _ensureLoopControllerAndStart();
+  }
+
+  Future<void> _startLoopListening() async {
+    if (!_active || !ref.mounted) return;
+    _loopSession = true;
+
+    final controller = _controller;
+    if (controller != null) {
+      if (controller.isRestartableError) {
+        // A wake timeout leaves the mic running; re-arm the same controller.
+        state = state.copyWith(
+          phase: VoiceModePhase.listening,
+          clearError: true,
+          isLoopSession: true,
+          requiresModels: false,
+        );
+        await controller.interrupt();
+        return;
+      }
+      final phase = controller.snapshot.phase;
+      if (phase != VoiceSessionPhase.off && phase != VoiceSessionPhase.error) {
+        return;
+      }
+      await _discardLoopController();
+    }
+
+    if (!_ensureChatTarget()) return;
+    await _ensureLoopControllerAndStart();
+  }
+
+  Future<void> _ensureLoopControllerAndStart() async {
+    final attempt = ++_loopAttempt;
+    state = state.copyWith(
+      isActive: true,
+      phase: VoiceModePhase.idle,
+      transcript: '',
+      response: '',
+      micLevel: 0,
+      isLoopSession: true,
+      requiresModels: false,
+      clearError: true,
+    );
+
+    final VoiceSessionController controller;
+    try {
+      controller = await ref.read(voiceSessionControllerProvider.future);
+    } catch (error) {
+      if (!_isCurrentLoopAttempt(attempt)) return;
+      state = state.copyWith(
+        phase: VoiceModePhase.error,
+        error: 'Voice engine unavailable: $error',
+      );
+      ref.read(voiceFeedbackProvider).playDisconnected();
+      return;
+    }
+    if (!_isCurrentLoopAttempt(attempt)) return;
+
+    _controller = controller;
+    // Subscribe before start so every phase, including a failed model load,
+    // is observed.
+    _snapshotSubscription = controller.snapshots.listen(_onLoopSnapshot);
+    await _audioErrorSubscription?.cancel();
+    _audioErrorSubscription = ref
+        .read(voiceAudioSourceProvider)
+        .errors
+        .listen(_onLoopAudioError);
+
+    ref.read(voiceFeedbackProvider).playListening();
+    try {
+      await controller.start();
+    } catch (error) {
+      if (!_isCurrentLoopAttempt(attempt)) return;
+      state = state.copyWith(
+        phase: VoiceModePhase.error,
+        error: 'Could not start voice mode: $error',
+      );
+      ref.read(voiceFeedbackProvider).playDisconnected();
+      await _discardLoopController();
+    }
+  }
+
+  void _onLoopSnapshot(VoiceSessionSnapshot snapshot) {
+    if (!_active || !_loopSession || !ref.mounted) return;
+    // Off is teardown, not a state the overlay should render; endSession
+    // resets the whole voice state itself.
+    if (snapshot.phase == VoiceSessionPhase.off) return;
+
+    state = state.copyWith(
+      isActive: true,
+      phase: _phaseForSnapshot(snapshot.phase),
+      transcript: snapshot.transcript,
+      response: snapshot.reply,
+      isMuted: snapshot.isMuted,
+      error: snapshot.error,
+      clearError: snapshot.error == null,
+      requiresModels: false,
+      micLevel: 0,
+    );
+
+    if (snapshot.phase == VoiceSessionPhase.error) {
+      ref.read(voiceFeedbackProvider).playDisconnected();
+      final controller = _controller;
+      if (controller != null && !controller.isRestartableError) {
+        // A terminal failure cannot be re-armed. Drop it now so the retry
+        // builds a fresh controller and engine; the error stays on screen.
+        unawaited(_discardLoopController());
+      }
+    }
+  }
+
+  void _onLoopAudioError(Object error) {
+    if (!_active || !_loopSession || !ref.mounted) return;
+    Log.error('Voice loop microphone error: $error');
+    state = state.copyWith(
+      phase: VoiceModePhase.error,
+      error: 'Microphone unavailable. Stop and try again.',
+      micLevel: 0,
+    );
+    ref.read(voiceFeedbackProvider).playDisconnected();
+    unawaited(_discardLoopController());
+  }
+
+  VoiceModePhase _phaseForSnapshot(VoiceSessionPhase phase) {
+    switch (phase) {
+      case VoiceSessionPhase.armed:
+        return VoiceModePhase.idle;
+      case VoiceSessionPhase.capturing:
+        return VoiceModePhase.listening;
+      case VoiceSessionPhase.thinking:
+        return VoiceModePhase.processing;
+      case VoiceSessionPhase.speaking:
+        return VoiceModePhase.speaking;
+      case VoiceSessionPhase.error:
+        return VoiceModePhase.error;
+      case VoiceSessionPhase.off:
+        return VoiceModePhase.idle;
+    }
+  }
+
+  /// Stops and drops the current controller so the next start builds both a
+  /// fresh controller and a fresh engine through [voiceSessionControllerProvider].
+  Future<void> _discardLoopController() async {
+    final controller = _controller;
+    _controller = null;
+    _loopAttempt++;
+    await _snapshotSubscription?.cancel();
+    _snapshotSubscription = null;
+    try {
+      await controller?.stop();
+    } catch (error) {
+      Log.warning('Voice loop controller stop failed: $error');
+    }
+    if (ref.mounted) {
+      // The provider disposes the controller and then its engine.
+      ref.invalidate(voiceSessionControllerProvider);
+    }
+  }
+
+  /// Ends the loop, releases its subscriptions, TTS and the mic-owned engine.
+  Future<void> _teardownLoop({bool releaseTts = true}) async {
+    _loopAttempt++;
+    final controller = _controller;
+    _controller = null;
+    await _snapshotSubscription?.cancel();
+    _snapshotSubscription = null;
+    await _audioErrorSubscription?.cancel();
+    _audioErrorSubscription = null;
+
+    try {
+      await controller?.stop();
+    } catch (error) {
+      Log.warning('Voice loop stop failed: $error');
+    }
+    if (ref.mounted) {
+      // The provider disposes the controller and then its engine.
+      ref.invalidate(voiceSessionControllerProvider);
+    }
+
+    if (releaseTts) {
+      try {
+        if (ref.mounted) {
+          await ref.read(ttsProvider.notifier).stop();
+        }
+      } catch (error) {
+        Log.error('Voice mode TTS stop error: $error');
+      }
+    }
+  }
+
+  bool _isCurrentLoopAttempt(int attempt) {
+    return _active && _loopSession && ref.mounted && attempt == _loopAttempt;
   }
 
   // ──────────────────────────────────────────────────────

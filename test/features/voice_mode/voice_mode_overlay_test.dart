@@ -1,0 +1,242 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localmind/core/models/enums.dart';
+import 'package:localmind/core/providers/storage_providers.dart';
+import 'package:localmind/features/chat/providers/chat_notifier.dart';
+import 'package:localmind/features/chat/providers/model_selection_providers.dart';
+import 'package:localmind/features/servers/data/models/server.dart';
+import 'package:localmind/features/tts/providers/tts_providers.dart';
+import 'package:localmind/features/voice_mode/data/voice_audio_source.dart';
+import 'package:localmind/features/voice_mode/data/voice_chat_gateway.dart';
+import 'package:localmind/features/voice_mode/data/voice_engine.dart';
+import 'package:localmind/features/voice_mode/data/voice_speech_output.dart';
+import 'package:localmind/features/voice_mode/providers/voice_session_controller.dart';
+import 'package:localmind/features/voice_mode/providers/voice_session_providers.dart';
+import 'package:localmind/features/voice_mode/views/voice_mode_overlay.dart';
+import 'package:localmind/l10n/app_localizations.dart';
+import 'package:localmind/services/voice_feedback_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  Future<_FakeVoiceSessionController> pumpOverlay(
+    WidgetTester tester, {
+    required bool available,
+  }) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final controller = _FakeVoiceSessionController();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          voiceLoopSupportedProvider.overrideWithValue(true),
+          voiceLoopAvailableProvider.overrideWithValue(
+            AsyncValue.data(available),
+          ),
+          voiceSessionControllerProvider.overrideWithValue(
+            AsyncValue.data(controller),
+          ),
+          activeChatTargetProvider.overrideWithValue(_readyTarget),
+          chatProvider.overrideWith(_StubChatNotifier.new),
+          ttsProvider.overrideWith(_StubTtsNotifier.new),
+          voiceFeedbackProvider.overrideWithValue(_NoopVoiceFeedbackService()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const VoiceModeOverlay(),
+        ),
+      ),
+    );
+
+    // The overlay starts the session from a post-frame callback and the loop
+    // resolves its availability future before starting the controller. Pump
+    // in short slices: the visualizer repeats forever, so settling is not an
+    // option.
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    return controller;
+  }
+
+  testWidgets(
+    'the loop overlay shows the wake hint, tool warning, stop and mute without send',
+    (tester) async {
+      final controller = await pumpOverlay(tester, available: true);
+
+      expect(controller.startCalls, 1);
+      expect(find.text('Say Hey LocalMind'), findsOneWidget);
+      expect(find.text('Voice mode runs tools automatically'), findsOneWidget);
+      expect(find.text('Stop'), findsOneWidget);
+      expect(find.text('Mute'), findsOneWidget);
+      expect(find.text('Send'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('missing models show the download prompt and no wake hint', (
+    tester,
+  ) async {
+    final controller = await pumpOverlay(tester, available: false);
+
+    expect(controller.startCalls, 0);
+    expect(
+      find.text('Download voice models to use hands-free mode'),
+      findsOneWidget,
+    );
+    expect(find.text('Say Hey LocalMind'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+final _readyTarget = ActiveChatTarget(
+  server: Server(
+    id: 'remote',
+    name: 'Remote',
+    type: ServerType.ollama,
+    host: '127.0.0.1',
+    port: 11434,
+    createdAt: DateTime.utc(2026, 8, 13),
+    lastConnectedAt: DateTime.utc(2026, 8, 13),
+    status: ConnectionStatus.connected,
+  ),
+  selectedModel: null,
+  effectiveModelId: 'default',
+  modelLabel: 'Default model',
+);
+
+class _FakeVoiceSessionController extends VoiceSessionController {
+  _FakeVoiceSessionController()
+    : super(
+        audio: _FakeAudioSource(),
+        engine: _FakeVoiceEngine(),
+        chat: _FakeChatGateway(),
+        speech: _FakeSpeechOutput(),
+      );
+
+  final _snapshots = StreamController<VoiceSessionSnapshot>.broadcast(
+    sync: true,
+  );
+  var _snapshot = const VoiceSessionSnapshot(phase: VoiceSessionPhase.armed);
+  var startCalls = 0;
+
+  @override
+  Stream<VoiceSessionSnapshot> get snapshots => _snapshots.stream;
+
+  @override
+  VoiceSessionSnapshot get snapshot => _snapshot;
+
+  @override
+  bool get isRestartableError => false;
+
+  @override
+  Future<void> start() async {
+    startCalls++;
+    _snapshot = const VoiceSessionSnapshot(phase: VoiceSessionPhase.armed);
+    _snapshots.add(_snapshot);
+  }
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> dispose() async {
+    await _snapshots.close();
+  }
+
+  @override
+  Future<void> interrupt() async {}
+
+  @override
+  void setMuted(bool muted) {
+    _snapshot = VoiceSessionSnapshot(
+      phase: _snapshot.phase,
+      transcript: _snapshot.transcript,
+      reply: _snapshot.reply,
+      error: _snapshot.error,
+      isMuted: muted,
+    );
+    _snapshots.add(_snapshot);
+  }
+}
+
+class _FakeAudioSource implements VoiceAudioSource {
+  @override
+  Stream<VoiceAudioFrame> get frames => const Stream.empty();
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
+class _FakeVoiceEngine implements VoiceEngine {
+  @override
+  Stream<VoiceEngineEvent> get events => const Stream.empty();
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  void accept(Float32List samples) {}
+
+  @override
+  void reset() {}
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _FakeChatGateway implements VoiceChatGateway {
+  @override
+  Stream<String> send(String text) => const Stream.empty();
+
+  @override
+  Future<void> cancel() async {}
+}
+
+class _FakeSpeechOutput implements VoiceSpeechOutput {
+  @override
+  Future<void> speakAndWait(String text) async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
+class _StubChatNotifier extends ChatNotifier {
+  @override
+  ChatState build() => const ChatState();
+}
+
+class _StubTtsNotifier extends TtsNotifier {
+  @override
+  TtsState build() => const TtsState();
+}
+
+class _NoopVoiceFeedbackService implements VoiceFeedbackService {
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  Future<void> playConnected() async {}
+
+  @override
+  Future<void> playDisconnected() async {}
+
+  @override
+  Future<void> playGenerating() async {}
+
+  @override
+  Future<void> playListening() async {}
+
+  @override
+  Future<void> preload() async {}
+}

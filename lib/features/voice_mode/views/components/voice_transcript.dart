@@ -269,18 +269,27 @@ class _VoiceTranscriptState extends ConsumerState<VoiceTranscript> {
 
       case VoiceModePhase.sent:
       case VoiceModePhase.idle:
-        return Text(
-          'Tap to start speaking',
-          key: const ValueKey('idle'),
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w400,
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.5)
-                : Colors.black.withValues(alpha: 0.4),
-            height: 1.4,
-          ),
-          textAlign: TextAlign.center,
+        final transcript = widget.transcript.trim();
+        final response = widget.response.trim();
+        if (transcript.isEmpty && response.isEmpty) {
+          return Text(
+            'Tap to start speaking',
+            key: const ValueKey('idle'),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w400,
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.5)
+                  : Colors.black.withValues(alpha: 0.4),
+              height: 1.4,
+            ),
+            textAlign: TextAlign.center,
+          );
+        }
+        return _LastTurnTranscript(
+          transcript: transcript,
+          response: response,
+          isDark: isDark,
         );
 
       case VoiceModePhase.error:
@@ -299,6 +308,92 @@ class _VoiceTranscriptState extends ConsumerState<VoiceTranscript> {
           textAlign: TextAlign.center,
         );
     }
+  }
+}
+
+/// The previous hands-free turn while the session waits for the wake phrase.
+class _LastTurnTranscript extends StatelessWidget {
+  final String transcript;
+  final String response;
+  final bool isDark;
+
+  const _LastTurnTranscript({
+    required this.transcript,
+    required this.response,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final labelColor = isDark
+        ? Colors.white.withValues(alpha: 0.42)
+        : Colors.black.withValues(alpha: 0.4);
+    final textColor = isDark
+        ? Colors.white.withValues(alpha: 0.82)
+        : Colors.black.withValues(alpha: 0.75);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (transcript.isNotEmpty) ...[
+          Text(
+            'YOU',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+              color: labelColor,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            transcript,
+            key: const ValueKey('last-turn-transcript'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              color: textColor.withValues(alpha: 0.7),
+              height: 1.35,
+            ),
+          ),
+          if (response.isNotEmpty) const SizedBox(height: 12),
+        ],
+        if (response.isNotEmpty)
+          Container(
+            key: const ValueKey('last-turn-response'),
+            width: double.infinity,
+            constraints: const BoxConstraints(maxHeight: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.05)
+                  : Colors.black.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              child: Text(
+                response,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  color: textColor,
+                  height: 1.45,
+                ),
+                textAlign: TextAlign.start,
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 
