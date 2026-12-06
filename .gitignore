@@ -43,6 +43,9 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Voice models downloaded for tests
+test/fixtures/voice/models/
+
 # FVM Version Cache
 .fvm/
 playstore_keys

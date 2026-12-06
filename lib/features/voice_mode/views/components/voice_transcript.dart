@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../l10n/app_localizations.dart';
 import '../../../stt/utils/stt_error_messages.dart';
@@ -15,12 +16,22 @@ class VoiceTranscript extends ConsumerStatefulWidget {
   final String response;
   final String? error;
 
+  /// True when the transcript belongs to the hands-free loop. The loop waits
+  /// for its wake phrase, so its idle copy must never ask for a tap.
+  final bool isLoop;
+
+  /// True while the loop drops microphone frames. The idle copy mirrors the
+  /// orb's muted state instead of inviting speech.
+  final bool isMuted;
+
   const VoiceTranscript({
     super.key,
     required this.phase,
     required this.transcript,
     required this.response,
     this.error,
+    this.isLoop = false,
+    this.isMuted = false,
   });
 
   @override
@@ -269,36 +280,156 @@ class _VoiceTranscriptState extends ConsumerState<VoiceTranscript> {
 
       case VoiceModePhase.sent:
       case VoiceModePhase.idle:
-        return Text(
-          'Tap to start speaking',
-          key: const ValueKey('idle'),
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w400,
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.5)
-                : Colors.black.withValues(alpha: 0.4),
-            height: 1.4,
-          ),
-          textAlign: TextAlign.center,
+        final transcript = widget.transcript.trim();
+        final response = widget.response.trim();
+        if (transcript.isEmpty && response.isEmpty) {
+          return Text(
+            _idleText(),
+            key: ValueKey(
+              widget.isLoop
+                  ? (widget.isMuted ? 'idle-muted' : 'idle-loop')
+                  : 'idle',
+            ),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w400,
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.5)
+                  : Colors.black.withValues(alpha: 0.4),
+              height: 1.4,
+            ),
+            textAlign: TextAlign.center,
+          );
+        }
+        return _LastTurnTranscript(
+          transcript: transcript,
+          response: response,
+          isDark: isDark,
         );
 
       case VoiceModePhase.error:
         final errorText = (widget.error != null && widget.error!.isNotEmpty)
             ? sttErrorMessage(AppLocalizations.of(context), widget.error!)
             : 'No speech recognized. Tap to try again.';
-        return Text(
-          errorText,
-          key: ValueKey('error-${errorText.hashCode}'),
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-            color: const Color(0xFFEF4444).withValues(alpha: 0.95),
-            height: 1.4,
-          ),
-          textAlign: TextAlign.center,
+        final showSettings = widget.error == micPermissionPermanentlyDeniedCode;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              errorText,
+              key: ValueKey('error-${errorText.hashCode}'),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFFEF4444).withValues(alpha: 0.95),
+                height: 1.4,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (showSettings)
+              TextButton(
+                key: const ValueKey('open-app-settings'),
+                onPressed: openAppSettings,
+                child: const Text('Open settings'),
+              ),
+          ],
         );
     }
+  }
+
+  /// Idle copy for the current path. The loop listens for its wake phrase; the
+  /// legacy platform path asks for a tap.
+  String _idleText() {
+    if (!widget.isLoop) return 'Tap to start speaking';
+    return widget.isMuted
+        ? 'Microphone muted — tap to unmute'
+        : 'Listening for "Hey LocalMind"';
+  }
+}
+
+/// The previous hands-free turn while the session waits for the wake phrase.
+class _LastTurnTranscript extends StatelessWidget {
+  final String transcript;
+  final String response;
+  final bool isDark;
+
+  const _LastTurnTranscript({
+    required this.transcript,
+    required this.response,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final labelColor = isDark
+        ? Colors.white.withValues(alpha: 0.42)
+        : Colors.black.withValues(alpha: 0.4);
+    final textColor = isDark
+        ? Colors.white.withValues(alpha: 0.82)
+        : Colors.black.withValues(alpha: 0.75);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (transcript.isNotEmpty) ...[
+          Text(
+            'YOU',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+              color: labelColor,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            transcript,
+            key: const ValueKey('last-turn-transcript'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              color: textColor.withValues(alpha: 0.7),
+              height: 1.35,
+            ),
+          ),
+          if (response.isNotEmpty) const SizedBox(height: 12),
+        ],
+        if (response.isNotEmpty)
+          Container(
+            key: const ValueKey('last-turn-response'),
+            width: double.infinity,
+            constraints: const BoxConstraints(maxHeight: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.05)
+                  : Colors.black.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              child: Text(
+                response,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  color: textColor,
+                  height: 1.45,
+                ),
+                textAlign: TextAlign.start,
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 

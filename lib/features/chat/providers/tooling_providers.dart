@@ -108,9 +108,16 @@ Future<bool> shouldAutoApproveTool(
   bool memoriesEnabled = false,
   bool backgroundTasksEnabled = false,
   bool notificationToolsEnabled = false,
+  bool voiceModeActive = false,
   required ToolRegistry registry,
   required TerminalWhitelist? whitelist,
 }) async {
+  // While a voice session is live the user cannot see or answer an approval
+  // dialog, so every tool call auto-approves for that session only. The flag
+  // is read from the live voice session at each call, so the bypass vanishes
+  // as soon as the session ends.
+  if (voiceModeActive) return true;
+
   if (toolName == 'calc.add' || toolName == 'calc.multiply') return true;
 
   if (await registry.isLocalTool(toolName, {webMcpServerUrl})) {

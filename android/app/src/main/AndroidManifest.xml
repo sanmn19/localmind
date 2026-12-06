@@ -28,6 +28,8 @@
         android:label="LocalMind"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true">
         <uses-native-library
             android:name="libOpenCL.so"
@@ -134,6 +136,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Used to keep the local AI model inference process alive when the user switches apps, and to keep microphone capture active for the assistant voice session when invoked from the lock screen or another app." />
         </service>
+
+        <service
+            android:name=".VoiceCaptureService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <service
             android:name=".ScreenCaptureAccessibilityService"

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Downloaded wake/ASR/VAD models are ~62 MB, far above the Auto Backup
+     quota, and are re-downloadable. Keep them out of cloud backups. -->
+<full-backup-content>
+    <exclude domain="file" path="voice_models/" />
+</full-backup-content>
