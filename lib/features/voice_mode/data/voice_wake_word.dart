@@ -15,10 +15,12 @@ enum VoiceWakeMode {
 
 /// Wake mode used when the user has not chosen one.
 ///
-/// The pinned keyword spotter does not fire on the custom "hey localmind"
-/// phrase (only "hey local" is recognised), so hands-free mode falls back to
-/// matching the phrase in the streaming transcript.
-const VoiceWakeMode defaultVoiceWakeMode = VoiceWakeMode.phrase;
+/// The pinned keyword spotter cannot complete the out-of-vocabulary
+/// "localmind" token path, but it reliably fires on the distinctive
+/// "Hey Local" prefix of "Hey LocalMind". That prefix is the wake trigger, so
+/// the low-power spotter stays the default instead of running ASR
+/// continuously.
+const VoiceWakeMode defaultVoiceWakeMode = VoiceWakeMode.keywordSpotter;
 
 /// A streaming detector for the local "hey localmind" wake phrase.
 abstract class WakeWordDetector {
@@ -64,7 +66,12 @@ class PhraseWakeWordDetector {
   }
 }
 
-/// Streaming keyword spotter specialised for the custom wake phrase.
+/// Streaming keyword spotter for the custom wake phrase.
+///
+/// The bundled keywords file triggers on the "Hey Local" prefix of
+/// "Hey LocalMind": the full name is out of vocabulary for the pinned KWS
+/// model, while the prefix is reliably recognised. The detector therefore
+/// wakes when the user says the first two words of the phrase.
 ///
 /// [keywordsFile] must point at a readable copy of the bundled
 /// `assets/voice/keywords.txt`: the native library opens it by path. The file

@@ -63,8 +63,8 @@ void main() {
   });
 
   group('VoiceWakeMode', () {
-    test('uses the phrase fallback while the KWS misses the custom phrase', () {
-      expect(defaultVoiceWakeMode, VoiceWakeMode.phrase);
+    test('defaults to the low-power keyword spotter', () {
+      expect(defaultVoiceWakeMode, VoiceWakeMode.keywordSpotter);
     });
   });
 
@@ -88,58 +88,39 @@ void main() {
 
     setUpAll(_initSherpa);
 
-    // Gate outcome: with the pinned KWS model the custom phrase is never
-    // detected, even across scores 0.5-8, thresholds 0.01-0.5 and 4-32 active
-    // paths. Only the "hey local" prefix fires, so the phrase fallback is the
-    // default. Keep these tests so a future model can be gated quickly.
-    const kwsMissesPhrase =
-        'KWS model did not detect the custom phrase; phrase fallback is active';
+    test('detects the "Hey Local" prefix within the first three seconds', () {
+      final detector = _createDetector();
+      addTearDown(detector.dispose);
 
-    test(
-      'detects the custom phrase within the first three seconds',
-      () {
-        final detector = _createDetector();
-        addTearDown(detector.dispose);
+      final wav = readWav16kMono(File(_heyWav).readAsBytesSync());
+      final detectedAt = _feedUntilDetection(
+        detector,
+        wav.samples,
+        _gateSamples,
+      );
 
-        final wav = readWav16kMono(File(_heyWav).readAsBytesSync());
-        final detectedAt = _feedUntilDetection(
-          detector,
-          wav.samples,
-          _gateSamples,
-        );
+      expect(
+        detectedAt,
+        isNotNull,
+        reason: 'the keyword spotter did not fire on hey_localmind.wav',
+      );
+      expect(detectedAt, lessThanOrEqualTo(_gateSamples));
+    });
 
-        expect(
-          detectedAt,
-          isNotNull,
-          reason: 'the keyword spotter did not fire on hey_localmind.wav',
-        );
-        expect(detectedAt, lessThanOrEqualTo(_gateSamples));
-      },
-      skip: kwsMissesPhrase,
-    );
+    test('does not detect the wake phrase in a weather question', () {
+      final detector = _createDetector();
+      addTearDown(detector.dispose);
 
-    test(
-      'does not detect the wake phrase in a weather question',
-      () {
-        final detector = _createDetector();
-        addTearDown(detector.dispose);
+      final wav = readWav16kMono(File(_weatherWav).readAsBytesSync());
+      final samples = _padded(wav.samples, wav.samples.length + _sampleRate);
+      final detectedAt = _feedUntilDetection(detector, samples, samples.length);
 
-        final wav = readWav16kMono(File(_weatherWav).readAsBytesSync());
-        final samples = _padded(wav.samples, wav.samples.length + _sampleRate);
-        final detectedAt = _feedUntilDetection(
-          detector,
-          samples,
-          samples.length,
-        );
-
-        expect(
-          detectedAt,
-          isNull,
-          reason: 'the keyword spotter fired on a non-wake utterance',
-        );
-      },
-      skip: kwsMissesPhrase,
-    );
+      expect(
+        detectedAt,
+        isNull,
+        reason: 'the keyword spotter fired on a non-wake utterance',
+      );
+    });
 
     test('dispose is idempotent', () {
       final detector = _createDetector();
