@@ -2833,6 +2833,7 @@ class ChatNotifier extends Notifier<ChatState> {
               skillsEnabled: settings.skillsEnabled,
               backgroundTasksEnabled: settings.backgroundTasksEnabled,
               notificationToolsEnabled: settings.notificationToolsEnabled,
+              voiceModeActive: ref.read(voiceModeProvider).isActive,
               registry: registry,
               whitelist: TerminalWhitelist(settings.toolWhitelist),
             )) {
