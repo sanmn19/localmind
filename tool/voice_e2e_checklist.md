@@ -137,7 +137,10 @@ it means the live wake/transcript/TTS path must be proven on hardware.
 
 ## Sign-off
 
-- Build/commit: `02f5e5c`
+- Build/commit tested on device: `02f5e5c`
+- Host-only follow-ups after the device run: `2ff5ec9` (no-speech timer reset,
+  auto-approval error-state narrowing)
+- Checklist commit: `f88b3c8`
 - Device(s): `emulator-5554` (AVD `localmind-test`); phone pending
 - Emulator fixture pass: `PASS` — 2026-12-06 (integration and overlay at
   `02f5e5c`)
@@ -147,6 +150,8 @@ it means the live wake/transcript/TTS path must be proven on hardware.
   wake/command BLOCKED by processed-source injection (2026-12-06)
 - Phone pass: `PENDING`
 - Remaining issues / follow-ups: prove live wake/transcript/TTS on a physical
-  phone; run `bmgr backupnow` for the Auto Backup exclusions; re-check the
-  fixture UI after any overlay change; keep the `FixtureVoiceAudioSource` tail
-  silence (2 s) when editing fixtures.
+  phone; run `bmgr backupnow` for the Auto Backup exclusions; the no-speech
+  timer, settings gating and auto-approval narrowing were host-tested but not
+  separately exercised on device; re-check the fixture UI after any overlay
+  change; keep the `FixtureVoiceAudioSource` tail silence (2 s) when editing
+  fixtures.
