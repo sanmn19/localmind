@@ -60,13 +60,14 @@ class VoiceSessionSnapshot {
 /// A failed [start] is terminal for this controller: the session stays in
 /// [VoiceSessionPhase.error], releases its frame/event subscriptions and refuses
 /// further [start] calls. The provider must [dispose] it and build a fresh
-/// controller with a new engine. Engine, audio, chat and speech failures stop
-/// audio and also require recreation; only a wake timeout is recoverable with
-/// [interrupt], because the microphone keeps running and the same source can be
-/// re-armed. A terminal error arriving during a wake-timeout error upgrades it:
-/// audio stops, the message is replaced, and both [interrupt] and [start] refuse
-/// until the controller is disposed and rebuilt. [dispose] is final: it stops the
-/// session and closes [snapshots].
+/// controller with a new engine. Engine, audio and chat failures stop audio and
+/// also require recreation; a speech failure does not: it closes the turn,
+/// keeps the reply on screen and re-arms the session. A wake timeout is also
+/// recoverable with [interrupt], because the microphone keeps running and the
+/// same source can be re-armed. A terminal error arriving during a wake-timeout
+/// error upgrades it: audio stops, the message is replaced, and both [interrupt]
+/// and [start] refuse until the controller is disposed and rebuilt. [dispose] is
+/// final: it stops the session and closes [snapshots].
 class VoiceSessionController {
   VoiceSessionController({
     required this.audio,
@@ -139,8 +140,9 @@ class VoiceSessionController {
 
   /// Whether the current error is a wake timeout that [interrupt] can clear.
   ///
-  /// Engine, audio, chat and speech failures are terminal and need a new
-  /// controller; calling [interrupt] on those is a no-op.
+  /// Engine, audio and chat failures are terminal and need a new controller;
+  /// calling [interrupt] on those is a no-op. Speech failures are not terminal:
+  /// they close the turn, keep the reply and re-arm on their own.
   bool get isRestartableError => _restartableError && !_terminal;
 
   /// Starts the engine and audio source and begins listening for the wake word.
@@ -302,43 +304,39 @@ class VoiceSessionController {
     _reply = '';
     _chunker.reset();
     _speechQueue = Queue<String>();
-    _cancelWakeTimer();
-    _wakeTimer = Timer(wakeTimeout, () {
-      _wakeTimer = null;
-      // Keep the microphone running: a wake timeout is restartable, recovered
-      // by [interrupt] re-arming the same source, which need not restart.
-      unawaited(_fail(_wakeRetryMessage, terminal: false));
-    });
+    _armWakeTimer();
     _setPhase(VoiceSessionPhase.capturing);
   }
 
   void _onSpeechStarted() {
-    // The wake timer only guards against silence after the wake. Once speech is
-    // detected the utterance may take as long as it needs, so a long command is
-    // not cut off mid-sentence.
+    // The engine reports the wake phrase itself as started speech. Re-arm
+    // rather than cancel so a wake followed by silence still expires, while
+    // continuing partials keep resetting the clock below.
     if (_phase != VoiceSessionPhase.capturing) return;
-    _cancelWakeTimer();
+    _armWakeTimer();
   }
 
   void _onTranscriptPartial(String text) {
     if (_phase != VoiceSessionPhase.capturing) return;
     _transcript = text;
-    if (text.trim().isNotEmpty) _cancelWakeTimer();
+    if (text.trim().isNotEmpty) _armWakeTimer();
     _emit();
   }
 
   void _onTranscriptFinal(String text) {
     if (_phase != VoiceSessionPhase.capturing) return;
-    _cancelWakeTimer();
     // The engine already stripped the wake phrase; trimming is all that is left.
     final transcript = text.trim();
     _transcript = transcript;
 
     if (transcript.isEmpty) {
+      // No turn: the no-speech timer keeps running so a wake-only segment
+      // finalised without a command still expires instead of hanging.
       engine.reset();
       _setPhase(VoiceSessionPhase.armed);
       return;
     }
+    _cancelWakeTimer();
     if (_turnInFlight) return;
 
     _turnInFlight = true;
@@ -575,6 +573,21 @@ class VoiceSessionController {
     } catch (_) {
       // Stopping output is best-effort; the session still resets.
     }
+  }
+
+  /// (Re)starts the post-wake no-speech timer.
+  ///
+  /// Every speech event resets the clock, so a long continuous utterance is not
+  /// cut off, while a wake followed by silence still expires and re-arms the
+  /// controller through the restartable failure path.
+  void _armWakeTimer() {
+    _cancelWakeTimer();
+    _wakeTimer = Timer(wakeTimeout, () {
+      _wakeTimer = null;
+      // Keep the microphone running: a wake timeout is restartable, recovered
+      // by [interrupt] re-arming the same source, which need not restart.
+      unawaited(_fail(_wakeRetryMessage, terminal: false));
+    });
   }
 
   void _cancelWakeTimer() {

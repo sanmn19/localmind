@@ -96,18 +96,50 @@ void main() {
     });
 
     test(
-      'speech after the wake keeps the long utterance alive past the timeout',
+      'a wake with only the synthetic speech event still times out',
       () async {
+        // The engine emits SpeechStarted for the wake phrase itself and the
+        // first partial is the wake text. Those must reset, not cancel, the
+        // no-speech timer, so walking away after the wake still expires.
         final harness = _harness(wakeTimeout: const Duration(milliseconds: 50));
         await harness.controller.start();
         harness.engine.emit(const WakeDetected());
         harness.engine.emit(const SpeechStarted());
+        harness.engine.emit(const TranscriptPartial('Y LOCAL'));
 
         await Future<void>.delayed(const Duration(milliseconds: 120));
+        await _pump();
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.error);
+        expect(harness.snapshot.error, contains('try again'));
+        expect(harness.controller.isRestartableError, isTrue);
+        expect(harness.audio.stopCalls, 0);
+        expect(harness.chat.sends, isEmpty);
+
+        await harness.controller.interrupt();
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+      },
+    );
+
+    test(
+      'a partial resets the no-speech deadline for a long utterance',
+      () async {
+        final harness = _harness(
+          wakeTimeout: const Duration(milliseconds: 120),
+        );
+        await harness.controller.start();
+        harness.engine.emit(const WakeDetected());
+        harness.engine.emit(const SpeechStarted());
+
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        harness.engine.emit(const TranscriptPartial('what is the weather'));
+
+        // Past the original deadline but inside the deadline reset by the partial.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
         expect(
           harness.snapshot.phase,
           VoiceSessionPhase.capturing,
-          reason: 'the wake timer must not cap the utterance',
+          reason: 'a non-empty partial must reset the no-speech timer',
         );
 
         harness.engine.emit(const TranscriptFinal('weather'));
@@ -118,21 +150,6 @@ void main() {
         expect(harness.chat.sends, ['weather']);
       },
     );
-
-    test('a non-empty partial also cancels the wake timeout', () async {
-      final harness = _harness(wakeTimeout: const Duration(milliseconds: 50));
-      await harness.controller.start();
-      harness.engine.emit(const WakeDetected());
-      harness.engine.emit(const TranscriptPartial('what is the'));
-
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(harness.snapshot.phase, VoiceSessionPhase.capturing);
-
-      harness.engine.emit(const TranscriptFinal('weather'));
-      await _pump();
-
-      expect(harness.chat.sends, ['weather']);
-    });
 
     test(
       'a wake without a final errors with a retry and interrupt re-arms',

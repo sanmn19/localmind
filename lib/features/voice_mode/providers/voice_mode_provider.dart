@@ -82,10 +82,12 @@ class VoiceModeState {
   /// True while a live session can bypass the tool-approval dialog.
   ///
   /// The overlay's tool warning must use the same condition, so a session that
-  /// stopped auto-approving (e.g. the models-missing state) also stops claiming
-  /// that tools run automatically. Legacy iOS/macOS sessions keep
-  /// `requiresModels == false` and therefore keep their auto-approval.
-  bool get autoApprovesTools => isActive && !requiresModels;
+  /// stopped auto-approving (e.g. the models-missing or permission-denied
+  /// state) also stops claiming that tools run automatically. Legacy iOS/macOS
+  /// sessions keep `requiresModels == false` and stay out of the error phase, so
+  /// they keep their auto-approval.
+  bool get autoApprovesTools =>
+      isActive && !requiresModels && phase != VoiceModePhase.error;
 
   VoiceModeState copyWith({
     bool? isActive,

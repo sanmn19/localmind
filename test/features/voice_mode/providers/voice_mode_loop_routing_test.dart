@@ -173,6 +173,7 @@ void main() {
     expect(state.isActive, isTrue);
     expect(state.isLoopSession, isTrue);
     expect(state.requiresModels, isFalse);
+    expect(state.autoApprovesTools, isFalse);
     expect(mic.requestCalls, 1);
     expect(controllers.first.startCalls, 0);
     expect(controllers, hasLength(2), reason: 'the controller was never read');
@@ -208,6 +209,14 @@ void main() {
       ).autoApprovesTools,
       isFalse,
       reason: 'the models-missing state must not bypass tool approval',
+    );
+    expect(
+      const VoiceModeState(
+        isActive: true,
+        phase: VoiceModePhase.error,
+      ).autoApprovesTools,
+      isFalse,
+      reason: 'an errored session (e.g. permission denied) is not functional',
     );
 
     final container = buildContainer();
