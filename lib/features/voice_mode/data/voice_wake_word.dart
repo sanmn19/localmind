@@ -95,6 +95,25 @@ class PhraseWakeWordDetector {
     return remainderAfterWords(transcript, prefix.split(' ').length);
   }
 
+  /// Finds the first full wake phrase anywhere in [transcript] and returns the
+  /// original text after it, or `null` when there is none.
+  ///
+  /// This drops pre-wake speech that reached the recognizer ahead of the
+  /// phrase, e.g. `CALL JOHN TOMORROW Y LOCAL MIND STOP` → `STOP`. The
+  /// remainder keeps the original case and punctuation.
+  String? stripWakePhraseAnywhereText(String transcript) {
+    final words = normalize(transcript).split(' ');
+    for (var start = 0; start < words.length; start++) {
+      for (final prefix in _prefixes) {
+        final phrase = prefix.split(' ');
+        if (_matchesAt(words, phrase, start)) {
+          return remainderAfterWords(transcript, start + phrase.length);
+        }
+      }
+    }
+    return null;
+  }
+
   /// Returns [text] after its first [wordCount] words, with any separator
   /// before the remainder removed, or `null` when there are fewer words.
   ///
@@ -117,6 +136,18 @@ class PhraseWakeWordDetector {
       }
     }
     return null;
+  }
+
+  static bool _matchesAt(List<String> words, List<String> phrase, int start) {
+    if (start + phrase.length > words.length) {
+      return false;
+    }
+    for (var i = 0; i < phrase.length; i++) {
+      if (words[start + i] != phrase[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static int? _endOfWords(String text, int wordCount) {

@@ -75,6 +75,26 @@ void main() {
       expect(detector.stripWakePhraseText('what is the weather'), isNull);
     });
 
+    test('stripWakePhraseAnywhereText drops pre-wake speech', () {
+      expect(
+        detector.stripWakePhraseAnywhereText(
+          'CALL JOHN TOMORROW Y LOCAL MIND STOP',
+        ),
+        'STOP',
+      );
+      expect(
+        detector.stripWakePhraseAnywhereText(
+          'Tomorrow hey local mind what is the weather',
+        ),
+        'what is the weather',
+      );
+      expect(detector.stripWakePhraseAnywhereText('y local mind stop'), 'stop');
+      expect(
+        detector.stripWakePhraseAnywhereText('what is the weather'),
+        isNull,
+      );
+    });
+
     test('ignores transcripts without the wake phrase', () {
       expect(detector.acceptTranscript('what is the weather'), isFalse);
       expect(detector.acceptTranscript('hey there'), isFalse);

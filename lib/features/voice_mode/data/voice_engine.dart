@@ -59,14 +59,13 @@ class VoiceEngineError extends VoiceEngineEvent {
   final String message;
 }
 
-/// Strips leading wake-phrase tokens from [transcript].
+/// Strips a leading wake-phrase run from [transcript].
 ///
 /// Returns the remainder with the original case and punctuation, an empty
-/// string when the whole transcript is a wake fragment (`local mind`,
-/// `hey local`, `y local`), or `null` when it does not start with a wake
-/// token. The engine uses this to keep a wake fragment from becoming a turn,
-/// while a one-word command such as `stop` survives because it does not start
-/// with a wake token.
+/// string when the whole transcript is a wake run, or `null` when the leading
+/// words do not form one. Only runs that are a suffix or a known prefix of a
+/// wake phrase are consumed (`local mind`, `hey local`, `y local mind`, ...),
+/// so a real command such as "local weather" or "mind the gap" is left alone.
 ///
 /// `find` is not a token: it is only suppressed as the whole wake-segment
 /// transcript (the observed pre-roll blip), not as the start of a real command
@@ -77,23 +76,62 @@ String? stripLeadingWakeTokens(String transcript) {
     return '';
   }
   final words = normalized.split(' ');
-  var index = 0;
-  while (index < words.length && _wakeTokens.contains(words[index])) {
-    index++;
+  var runLength = 0;
+  while (runLength < words.length && _wakeTokens.contains(words[runLength])) {
+    runLength++;
   }
-  if (index == 0) {
+  if (runLength == 0) {
     return null;
   }
-  return PhraseWakeWordDetector.remainderAfterWords(transcript, index);
+
+  var consumed = 0;
+  for (final run in _wakeRuns) {
+    if (run.length > consumed &&
+        run.length <= runLength &&
+        _matchesRun(words, run)) {
+      consumed = run.length;
+    }
+  }
+  if (consumed == 0) {
+    return null;
+  }
+  return PhraseWakeWordDetector.remainderAfterWords(transcript, consumed);
+}
+
+bool _matchesRun(List<String> words, List<String> run) {
+  for (var i = 0; i < run.length; i++) {
+    if (words[i] != run[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const _wakeTokens = {'hey', 'hay', 'hi', 'y', 'local', 'mind', 'localmind'};
 
+/// Token runs that may be consumed from the wake segment.
+///
+/// Full wake phrases plus the ASR tails observed with the keyword spotter.
+/// Bare `local`, `mind`, `hey` and `y` are deliberately absent: consuming them
+/// would turn a real command ("local weather", "mind the gap") into a
+/// different one.
+const _wakeRuns = <List<String>>[
+  ['hey', 'localmind'],
+  ['hey', 'local', 'mind'],
+  ['hi', 'localmind'],
+  ['hi', 'local', 'mind'],
+  ['hay', 'localmind'],
+  ['hay', 'local', 'mind'],
+  ['y', 'local', 'mind'],
+  ['local', 'mind'],
+  ['hey', 'local'],
+];
+
 /// Runs wake detection, voice activity detection and streaming ASR.
 ///
 /// The engine owns wake-phrase stripping: [TranscriptFinal.text] is the
-/// normalized remainder after a leading wake phrase (or fragment), or the
-/// heard text when none is present, so consumers can send it without editing.
+/// text-preserving remainder after a wake phrase (or fragment), or the heard
+/// text when none is present, so consumers can send it without editing.
 /// [TranscriptPartial] stays the raw running hypothesis. A wake-only utterance
 /// never produces a [TranscriptFinal]; the engine keeps listening for the
 /// question that follows.
@@ -435,6 +473,10 @@ class _EngineRuntime {
         final woke = _kws!.accept(samples, sampleRate: _sampleRate);
         if (woke) {
           _beginCapture(pendingPreRoll: true);
+        } else if (segment != null) {
+          // A side conversation ended while armed. Drop it so it is not
+          // replayed into the ASR ahead of the next wake phrase.
+          _clearPreRoll();
         }
       } else {
         _transcriber.accept(samples, sampleRate: _sampleRate);
@@ -513,22 +555,30 @@ class _EngineRuntime {
 
     final String finalText;
     if (firstSegment) {
-      // The segment that produced the wake may only contain the wake phrase
-      // or a fragment of it (the keyword spotter fires mid-phrase and its
-      // pre-roll starts at the tail). Suppress that fragment instead of
-      // turning it into a turn, but keep any real content in the same
-      // segment, including a single-word command.
-      final remainder = stripLeadingWakeTokens(text);
-      if (remainder == null) {
-        if (normalized == 'find') {
-          // Observed ASR blip for the keyword-spotter pre-roll.
+      // The segment that produced the wake may also contain pre-wake speech
+      // that reached the recognizer before the phrase, or only a fragment of
+      // the phrase (the keyword spotter fires mid-phrase). Locate the wake
+      // phrase anywhere and keep only what follows it; if there is no full
+      // phrase, fall back to the observed phrase tails.
+      final afterWake = _phraseDetector.stripWakePhraseAnywhereText(text);
+      if (afterWake != null) {
+        if (afterWake.isEmpty) {
           return;
         }
-        finalText = text.trim();
-      } else if (remainder.isEmpty) {
-        return;
+        finalText = afterWake;
       } else {
-        finalText = remainder;
+        final remainder = stripLeadingWakeTokens(text);
+        if (remainder == null) {
+          if (normalized == 'find') {
+            // Observed ASR blip for the keyword-spotter pre-roll.
+            return;
+          }
+          finalText = text.trim();
+        } else if (remainder.isEmpty) {
+          return;
+        } else {
+          finalText = remainder;
+        }
       }
     } else {
       final remainder = _phraseDetector.stripWakePhraseText(text);

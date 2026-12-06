@@ -57,12 +57,14 @@ final String? _stopSkip = _stopSamples == null
 
 void main() {
   group('wake fragment gate', () {
-    test('treats two-word wake tails as fragments', () {
+    test('treats known two-word wake tails as fragments', () {
       expect(stripLeadingWakeTokens('local mind'), '');
       expect(stripLeadingWakeTokens('hey local'), '');
-      expect(stripLeadingWakeTokens('y local'), '');
-      expect(stripLeadingWakeTokens('hay local'), '');
       expect(stripLeadingWakeTokens('hey local mind'), '');
+      // A bare prefix that is not a known wake run is left alone; the ASR
+      // supplies the full phrase inside the 2 s pre-roll.
+      expect(stripLeadingWakeTokens('y local'), isNull);
+      expect(stripLeadingWakeTokens('hay local'), isNull);
     });
 
     test('keeps one-word commands', () {
@@ -74,7 +76,7 @@ void main() {
     });
 
     test('strips the wake phrase and keeps the remainder', () {
-      expect(stripLeadingWakeTokens('mind stop'), 'stop');
+      expect(stripLeadingWakeTokens('local mind stop'), 'stop');
       expect(stripLeadingWakeTokens('Hey LocalMind, stop'), 'stop');
       expect(
         stripLeadingWakeTokens("Y LOCAL MIND What's the weather?"),
@@ -82,6 +84,20 @@ void main() {
       );
       expect(stripLeadingWakeTokens('Hey, local!'), '');
       expect(stripLeadingWakeTokens('what is the weather'), isNull);
+    });
+
+    test('does not consume a wake word that starts a real command', () {
+      expect(stripLeadingWakeTokens('local weather'), isNull);
+      expect(stripLeadingWakeTokens('mind stop'), isNull);
+      // The full phrase is stripped, the following command word is kept.
+      expect(
+        stripLeadingWakeTokens('Hey LocalMind, local weather'),
+        'local weather',
+      );
+      expect(
+        stripLeadingWakeTokens('Hey LocalMind, mind the gap'),
+        'mind the gap',
+      );
     });
   });
 
@@ -110,6 +126,16 @@ void main() {
       timeout: const Timeout(Duration(minutes: 3)),
     );
     test(
+      'wake hand-off stays live after four seconds of armed silence for '
+      'weather in ${mode.name} mode',
+      () => _runContinuousScenario(
+        mode,
+        _delayedWeatherSamples(),
+        expected: 'weather',
+      ),
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+    test(
       'keeps a one-word continuous command in ${mode.name} mode',
       () => _runContinuousScenario(
         mode,
@@ -124,6 +150,17 @@ void main() {
       '${mode.name} mode',
       () =>
           _runContinuousScenario(mode, _delayedStopSamples(), expected: 'stop'),
+      skip: _stopSkip,
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+    test(
+      'ignores side talk before the wake in ${mode.name} mode',
+      () => _runContinuousScenario(
+        mode,
+        _sideTalkStopSamples(),
+        expected: 'stop',
+        forbidden: const ['weather', 'francisco'],
+      ),
       skip: _stopSkip,
       timeout: const Timeout(Duration(minutes: 3)),
     );
@@ -227,6 +264,7 @@ Future<void> _runContinuousScenario(
   VoiceWakeMode mode,
   Float32List samples, {
   required String expected,
+  List<String> forbidden = const [],
 }) async {
   final engine = SherpaVoiceEngine(
     config: _config(mode),
@@ -271,6 +309,13 @@ Future<void> _runContinuousScenario(
     // Stripping keeps the original wording, not the normalized "what s".
     expect(normalized, contains("what's"));
   }
+  for (final word in forbidden) {
+    expect(
+      normalized,
+      isNot(contains(word)),
+      reason: 'pre-wake side talk leaked into the transcript',
+    );
+  }
 
   final wakeIndex = events.indexWhere((event) => event is WakeDetected);
   final speechIndex = events.indexWhere((event) => event is SpeechStarted);
@@ -311,19 +356,41 @@ Float32List _continuousFixtureSamples() {
   return _concat(hey, weather);
 }
 
+/// Four seconds of silence, then the wake+weather utterance.
+///
+/// Proves the sliding pre-roll evicts long armed silence. Uses only the shared
+/// fixtures, so it runs on every host with models.
+Float32List _delayedWeatherSamples() {
+  final silence = Float32List(16000 * 4);
+  return _concat(silence, _continuousFixtureSamples());
+}
+
 /// "Hey LocalMind" followed immediately by a one-word "Stop".
 Float32List _continuousStopSamples() {
   final hey = readWav16kMono(File(_heyWav).readAsBytesSync()).samples;
   return _concat(hey, _stopSamples!);
 }
 
-/// Four seconds of armed silence, then the same wake+stop utterance.
+/// Four seconds of armed silence, then the wake+stop utterance.
 ///
-/// A frozen armed buffer would hold this leading silence and miss the live
-/// wake phrase; a sliding pre-roll must evict it.
+/// The fixture-based delayed-weather test covers eviction everywhere; this
+/// STOP variant additionally needs macOS TTS for the test-local "Stop" clip.
 Float32List _delayedStopSamples() {
   final silence = Float32List(16000 * 4);
   return _concat(silence, _continuousStopSamples());
+}
+
+/// Side conversation, a VAD-detectable pause, then "Hey LocalMind, stop".
+///
+/// The weather fixture stands in for pre-wake talk; if its segment end does
+/// not clear the pre-roll, or the wake phrase is not located inside the final,
+/// the leaked words would reach the turn.
+Float32List _sideTalkStopSamples() {
+  final sideTalk = _trimSilence(
+    readWav16kMono(File(_weatherWav).readAsBytesSync()).samples,
+  );
+  final pause = Float32List(16000 * 700 ~/ 1000);
+  return _concat(_concat(sideTalk, pause), _continuousStopSamples());
 }
 
 Float32List _concat(Float32List first, Float32List second) {
