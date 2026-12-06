@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
 import 'package:localmind/features/chat/providers/chat_notifier.dart';
@@ -9,9 +10,11 @@ import 'package:localmind/features/chat/providers/model_selection_providers.dart
 import 'package:localmind/features/servers/data/models/server.dart';
 import 'package:localmind/features/stt/providers/stt_providers.dart';
 import 'package:localmind/features/tts/providers/tts_providers.dart';
+import 'package:localmind/features/voice_mode/data/mic_voice_audio_source.dart';
 import 'package:localmind/features/voice_mode/data/voice_audio_source.dart';
 import 'package:localmind/features/voice_mode/data/voice_chat_gateway.dart';
 import 'package:localmind/features/voice_mode/data/voice_engine.dart';
+import 'package:localmind/features/voice_mode/data/voice_model_paths.dart';
 import 'package:localmind/features/voice_mode/data/voice_speech_output.dart';
 import 'package:localmind/features/voice_mode/providers/voice_mode_provider.dart';
 import 'package:localmind/features/voice_mode/providers/voice_session_controller.dart';
@@ -23,7 +26,11 @@ void main() {
 
   late List<_FakeVoiceSessionController> controllers;
 
-  ProviderContainer buildContainer() {
+  ProviderContainer buildContainer({
+    FutureOr<VoiceSessionController> Function(Ref ref)? controllerFactory,
+    Override? availabilityOverride,
+    MicVoiceAudioSource? audioSource,
+  }) {
     return ProviderContainer(
       overrides: [
         sttProvider.overrideWith(_StubSttNotifier.new),
@@ -32,9 +39,12 @@ void main() {
         activeChatTargetProvider.overrideWithValue(_readyTarget),
         voiceFeedbackProvider.overrideWithValue(_NoopVoiceFeedbackService()),
         voiceLoopSupportedProvider.overrideWithValue(true),
-        voiceLoopAvailableProvider.overrideWithValue(const AsyncData(true)),
+        availabilityOverride ??
+            voiceLoopAvailableProvider.overrideWithValue(const AsyncData(true)),
+        if (audioSource != null)
+          voiceAudioSourceProvider.overrideWithValue(audioSource),
         voiceSessionControllerProvider.overrideWith(
-          (ref) => controllers.removeAt(0),
+          controllerFactory ?? (ref) => controllers.removeAt(0),
         ),
       ],
     );
@@ -118,6 +128,167 @@ void main() {
       expect(container.read(voiceModeProvider).isActive, isFalse);
     },
   );
+
+  test(
+    'an availability failure becomes an error instead of the wake hint',
+    () async {
+      final container = buildContainer(
+        availabilityOverride: voiceLoopAvailableProvider.overrideWith(
+          (ref) async => throw StateError('catalog offline'),
+        ),
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(voiceModeProvider.notifier);
+
+      notifier.startSession();
+      await _flush();
+
+      final state = container.read(voiceModeProvider);
+      expect(state.phase, VoiceModePhase.error);
+      expect(state.isLoopSession, isTrue);
+      expect(state.requiresModels, isFalse);
+      expect(state.error, contains('catalog offline'));
+      expect(controllers.first.startCalls, 0);
+    },
+  );
+
+  test(
+    'a controller build failure invalidates the provider so retry rebuilds',
+    () async {
+      var attempts = 0;
+      final retry = controllers.first;
+      final container = buildContainer(
+        controllerFactory: (ref) async {
+          attempts++;
+          if (attempts == 1) throw StateError('keyword copy failed');
+          return retry;
+        },
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(voiceModeProvider.notifier);
+
+      notifier.startSession();
+      await _flush();
+      expect(attempts, 1);
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.error);
+      expect(
+        container.read(voiceModeProvider).error,
+        contains('keyword copy failed'),
+      );
+
+      await notifier.startListening();
+      await _flush();
+
+      expect(attempts, 2);
+      expect(retry.startCalls, 1);
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.idle);
+    },
+  );
+
+  test('a microphone error stops the loop controller and detaches', () async {
+    final source = _FakeMicAudioSource();
+    final container = buildContainer(audioSource: source);
+    addTearDown(container.dispose);
+    final first = controllers.first;
+    final notifier = container.read(voiceModeProvider.notifier);
+
+    notifier.startSession();
+    await _flush();
+    expect(container.read(voiceModeProvider).phase, VoiceModePhase.idle);
+
+    source.emitError(StateError('mic dead'));
+    await _flush();
+
+    final state = container.read(voiceModeProvider);
+    expect(state.phase, VoiceModePhase.error);
+    expect(state.error, contains('Microphone unavailable'));
+    expect(first.stopCalls, 1);
+    expect(source.hasListener, isFalse);
+  });
+
+  test('a retry cannot bypass a newly unavailable model set', () async {
+    var available = true;
+    final container = buildContainer(
+      availabilityOverride: voiceLoopAvailableProvider.overrideWith(
+        (ref) async => available,
+      ),
+    );
+    addTearDown(container.dispose);
+    final first = controllers.first;
+    final second = controllers[1];
+    final notifier = container.read(voiceModeProvider.notifier);
+
+    notifier.startSession();
+    await _flush();
+    expect(container.read(voiceModeProvider).phase, VoiceModePhase.idle);
+
+    first.emitError(restartable: false);
+    await _flush();
+    expect(container.read(voiceModeProvider).phase, VoiceModePhase.error);
+
+    available = false;
+    container.invalidate(voiceLoopAvailableProvider);
+    await notifier.startListening();
+    await _flush();
+
+    final state = container.read(voiceModeProvider);
+    expect(state.phase, VoiceModePhase.error);
+    expect(state.requiresModels, isTrue);
+    expect(second.startCalls, 0);
+  });
+
+  test('disposing the notifier stops the loop controller', () async {
+    final container = buildContainer();
+    final first = controllers.first;
+    final notifier = container.read(voiceModeProvider.notifier);
+
+    notifier.startSession();
+    await _flush();
+    expect(first.startCalls, 1);
+
+    container.dispose();
+    await _flush();
+
+    expect(first.stopCalls, 1);
+  });
+
+  test('the controller is disposed before its engine', () async {
+    final log = <String>[];
+    final engine = _RecordingEngine(log);
+    final container = ProviderContainer(
+      overrides: [
+        voiceChatGatewayProvider.overrideWithValue(_FakeChatGateway()),
+        voiceSpeechOutputProvider.overrideWithValue(_FakeSpeechOutput()),
+        voiceModelPathsProvider.overrideWith((ref) async => _paths),
+        voiceEngineFactoryProvider.overrideWithValue(
+          (paths, wakeMode) => engine,
+        ),
+        voiceSessionControllerFactoryProvider.overrideWithValue(
+          ({
+            required MicVoiceAudioSource audio,
+            required VoiceEngine engine,
+            required VoiceChatGateway chat,
+            required VoiceSpeechOutput speech,
+          }) => _RecordingController(
+            audio: audio,
+            engine: engine,
+            chat: chat,
+            speech: speech,
+            log: log,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(voiceSessionControllerProvider.future);
+    container.dispose();
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    expect(log, ['controller', 'engine']);
+  });
 }
 
 Future<void> _flush() async {
@@ -265,12 +436,93 @@ class _StubSttNotifier extends SttNotifier {
 class _StubChatNotifier extends ChatNotifier {
   @override
   ChatState build() => const ChatState();
+
+  @override
+  Future<void> cancelStream() async {}
 }
 
 class _StubTtsNotifier extends TtsNotifier {
   @override
   TtsState build() => const TtsState();
+
+  @override
+  Future<void> stop() async {}
 }
+
+class _FakeMicAudioSource extends MicVoiceAudioSource {
+  final _errors = StreamController<Object>.broadcast();
+
+  @override
+  Stream<Object> get errors => _errors.stream;
+
+  @override
+  Stream<VoiceAudioFrame> get frames => const Stream.empty();
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> stop() async {}
+
+  void emitError(Object error) => _errors.add(error);
+
+  bool get hasListener => _errors.hasListener;
+}
+
+class _RecordingController extends VoiceSessionController {
+  _RecordingController({
+    required super.audio,
+    required super.engine,
+    required super.chat,
+    required super.speech,
+    required this.log,
+  });
+
+  final List<String> log;
+
+  @override
+  Future<void> dispose() async {
+    log.add('controller');
+    await super.dispose();
+  }
+}
+
+class _RecordingEngine implements VoiceEngine {
+  _RecordingEngine(this.log);
+
+  final List<String> log;
+
+  @override
+  Stream<VoiceEngineEvent> get events => const Stream.empty();
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  void accept(Float32List samples) {}
+
+  @override
+  void reset() {}
+
+  @override
+  Future<void> dispose() async {
+    log.add('engine');
+  }
+}
+
+const _paths = VoiceModelPaths(
+  vad: 'vad',
+  asrEncoder: 'asr-encoder',
+  asrDecoder: 'asr-decoder',
+  asrJoiner: 'asr-joiner',
+  asrTokens: 'asr-tokens',
+  kwsEncoder: 'kws-encoder',
+  kwsDecoder: 'kws-decoder',
+  kwsJoiner: 'kws-joiner',
+  kwsTokens: 'kws-tokens',
+  kwsBpe: 'kws-bpe',
+  keywords: 'keywords',
+);
 
 class _NoopVoiceFeedbackService implements VoiceFeedbackService {
   @override

@@ -155,7 +155,23 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
       ref.read(voiceFeedbackProvider).playDisconnected();
     });
 
+    // The notifier can outlive the overlay while a loop controller is still
+    // hot (hot reload, provider invalidation). Drop its listeners and stop the
+    // controller; the session controller provider owns actual disposal.
+    ref.onDispose(_disposeLoopListeners);
+
     return const VoiceModeState();
+  }
+
+  void _disposeLoopListeners() {
+    _active = false;
+    _snapshotSubscription?.cancel();
+    _snapshotSubscription = null;
+    _audioErrorSubscription?.cancel();
+    _audioErrorSubscription = null;
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) unawaited(controller.stop());
   }
 
   // ──────────────────────────────────────────────────────
@@ -182,6 +198,9 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     );
 
     if (loopSession) {
+      // Re-check on every open so a model installed since the last session is
+      // picked up instead of serving a cached "not available" result.
+      ref.invalidate(voiceLoopAvailableProvider);
       unawaited(_startLoopSession());
       return;
     }
@@ -374,6 +393,18 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     state = state.copyWith(isMuted: !state.isMuted);
   }
 
+  /// Abandon the loop's current reply and return to listening (armed).
+  ///
+  /// The overlay's orb uses this while the loop is thinking or speaking. A
+  /// terminal controller failure cannot be interrupted; that flow is handled by
+  /// [startListening], which rebuilds the controller.
+  Future<void> interruptLoop() async {
+    if (!_loopSession || !_active || !ref.mounted) return;
+    final controller = _controller;
+    if (controller == null) return;
+    await controller.interrupt();
+  }
+
   /// End the entire voice session and reset everything.
   Future<void> endSession() async {
     final wasLoop = _loopSession;
@@ -448,7 +479,24 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     }
     if (!_active || !ref.mounted) return;
 
-    final available = await ref.read(voiceLoopAvailableProvider.future);
+    final bool available;
+    try {
+      available = await ref.read(voiceLoopAvailableProvider.future);
+    } catch (error) {
+      // A failed availability check must not leave the overlay on the wake
+      // hint with no microphone and no explanation.
+      if (!_active || !ref.mounted) return;
+      state = state.copyWith(
+        isActive: true,
+        phase: VoiceModePhase.error,
+        requiresModels: false,
+        isLoopSession: true,
+        error: 'Could not check voice mode models: $error',
+        micLevel: 0,
+      );
+      ref.read(voiceFeedbackProvider).playDisconnected();
+      return;
+    }
     if (!_active || !ref.mounted) return;
     if (!available) {
       state = state.copyWith(
@@ -472,6 +520,42 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
   Future<void> _startLoopListening() async {
     if (!_active || !ref.mounted) return;
     _loopSession = true;
+
+    // A retry (orb tap, programmatic startListening) must re-check availability
+    // instead of trusting a cached result from before the models were removed.
+    final bool available;
+    try {
+      available = await ref.read(voiceLoopAvailableProvider.future);
+    } catch (error) {
+      if (!_active || !ref.mounted) return;
+      state = state.copyWith(
+        isActive: true,
+        phase: VoiceModePhase.error,
+        requiresModels: false,
+        isLoopSession: true,
+        error: 'Could not check voice mode models: $error',
+        micLevel: 0,
+      );
+      ref.read(voiceFeedbackProvider).playDisconnected();
+      return;
+    }
+    if (!_active || !ref.mounted) return;
+    if (!available) {
+      if (_controller != null || _snapshotSubscription != null) {
+        await _teardownLoop(releaseTts: false);
+      }
+      if (!_active || !ref.mounted) return;
+      state = state.copyWith(
+        isActive: true,
+        phase: VoiceModePhase.error,
+        requiresModels: true,
+        isLoopSession: true,
+        error: 'Download voice models to use hands-free mode.',
+        micLevel: 0,
+      );
+      ref.read(voiceFeedbackProvider).playDisconnected();
+      return;
+    }
 
     final controller = _controller;
     if (controller != null) {
@@ -515,6 +599,9 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
       controller = await ref.read(voiceSessionControllerProvider.future);
     } catch (error) {
       if (!_isCurrentLoopAttempt(attempt)) return;
+      // The provider cached a failed build. Invalidate it so the retry builds
+      // a fresh controller and engine instead of reusing the errored future.
+      ref.invalidate(voiceSessionControllerProvider);
       state = state.copyWith(
         phase: VoiceModePhase.error,
         error: 'Voice engine unavailable: $error',
@@ -532,7 +619,7 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     _audioErrorSubscription = ref
         .read(voiceAudioSourceProvider)
         .errors
-        .listen(_onLoopAudioError);
+        .listen((error) => _onLoopAudioError(attempt, controller, error));
 
     ref.read(voiceFeedbackProvider).playListening();
     try {
@@ -577,7 +664,15 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     }
   }
 
-  void _onLoopAudioError(Object error) {
+  void _onLoopAudioError(
+    int attempt,
+    VoiceSessionController controller,
+    Object error,
+  ) {
+    // A native error can arrive after the controller was discarded and a new
+    // attempt started. Only the attempt/controller that owns this subscription
+    // may fail the session.
+    if (attempt != _loopAttempt || !identical(_controller, controller)) return;
     if (!_active || !_loopSession || !ref.mounted) return;
     Log.error('Voice loop microphone error: $error');
     state = state.copyWith(
@@ -614,6 +709,8 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     _loopAttempt++;
     await _snapshotSubscription?.cancel();
     _snapshotSubscription = null;
+    await _audioErrorSubscription?.cancel();
+    _audioErrorSubscription = null;
     try {
       await controller?.stop();
     } catch (error) {

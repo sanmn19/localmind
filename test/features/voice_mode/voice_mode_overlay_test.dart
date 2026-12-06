@@ -16,6 +16,7 @@ import 'package:localmind/features/voice_mode/data/voice_engine.dart';
 import 'package:localmind/features/voice_mode/data/voice_speech_output.dart';
 import 'package:localmind/features/voice_mode/providers/voice_session_controller.dart';
 import 'package:localmind/features/voice_mode/providers/voice_session_providers.dart';
+import 'package:localmind/features/voice_mode/views/components/voice_visualizer.dart';
 import 'package:localmind/features/voice_mode/views/voice_mode_overlay.dart';
 import 'package:localmind/l10n/app_localizations.dart';
 import 'package:localmind/services/voice_feedback_service.dart';
@@ -92,6 +93,47 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Say Hey LocalMind'), findsNothing);
+    expect(find.text('Mute'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the loop orb toggles mute while armed', (tester) async {
+    final controller = await pumpOverlay(tester, available: true);
+
+    await tester.tap(find.byType(VoiceVisualizer));
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(controller.muted, [true]);
+    expect(find.text('Unmute'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the loop orb interrupts a reply', (tester) async {
+    final controller = await pumpOverlay(tester, available: true);
+
+    controller.emitPhase(VoiceSessionPhase.thinking);
+    await tester.pump();
+
+    await tester.tap(find.byType(VoiceVisualizer));
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(controller.interruptCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the mute pill shares the stop control center line', (
+    tester,
+  ) async {
+    await pumpOverlay(tester, available: true);
+
+    final stop = tester.getCenter(
+      find.byKey(const ValueKey('voice-stop-control')),
+    );
+    final mute = tester.getCenter(
+      find.byKey(const ValueKey('voice-loop-mute-control')),
+    );
+
+    expect((stop.dy - mute.dy).abs(), lessThan(1.0));
     expect(tester.takeException(), isNull);
   });
 }
@@ -126,6 +168,8 @@ class _FakeVoiceSessionController extends VoiceSessionController {
   );
   var _snapshot = const VoiceSessionSnapshot(phase: VoiceSessionPhase.armed);
   var startCalls = 0;
+  var interruptCalls = 0;
+  final muted = <bool>[];
 
   @override
   Stream<VoiceSessionSnapshot> get snapshots => _snapshots.stream;
@@ -152,17 +196,26 @@ class _FakeVoiceSessionController extends VoiceSessionController {
   }
 
   @override
-  Future<void> interrupt() async {}
+  Future<void> interrupt() async {
+    interruptCalls++;
+    emitPhase(VoiceSessionPhase.armed);
+  }
 
   @override
-  void setMuted(bool muted) {
+  void setMuted(bool value) {
+    muted.add(value);
     _snapshot = VoiceSessionSnapshot(
       phase: _snapshot.phase,
       transcript: _snapshot.transcript,
       reply: _snapshot.reply,
       error: _snapshot.error,
-      isMuted: muted,
+      isMuted: value,
     );
+    _snapshots.add(_snapshot);
+  }
+
+  void emitPhase(VoiceSessionPhase phase) {
+    _snapshot = VoiceSessionSnapshot(phase: phase, isMuted: _snapshot.isMuted);
     _snapshots.add(_snapshot);
   }
 }

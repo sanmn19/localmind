@@ -46,6 +46,33 @@ void main() {
     expect(deltas, ['Checking.', ' One moment.', 'The answer is 4.']);
   });
 
+  test(
+    'emits the finalised tail once when streaming stopped mid-answer',
+    () async {
+      final chat = _FakeChatNotifier();
+      final container = buildContainer(chat);
+      addTearDown(container.dispose);
+
+      final deltas = <String>[];
+      final done = Completer<void>();
+      container
+          .read(gatewayProvider)
+          .send('weather')
+          .listen(deltas.add, onDone: done.complete);
+      await _flush();
+
+      // The last streaming snapshot is a partial token; the finalised message in
+      // allMessages carries the rest because the UI timer was cancelled first.
+      chat.append('m1', 'The answer is');
+      await _flush();
+      chat.finalize('m1', 'The answer is 4.');
+      await done.future;
+
+      expect(deltas, ['The answer is', ' 4.']);
+      expect(deltas.join(), 'The answer is 4.');
+    },
+  );
+
   test('does not complete on the pre-send idle state', () async {
     final chat = _FakeChatNotifier(gateSend: true);
     final container = buildContainer(chat);
@@ -130,6 +157,14 @@ class _FakeChatNotifier extends ChatNotifier {
 
   void append(String id, String content) {
     state = state.copyWith(streamingMessage: _message(id, content));
+  }
+
+  void finalize(String id, String content) {
+    state = state.copyWith(
+      allMessages: [_message(id, content)],
+      isStreaming: false,
+      clearStreaming: true,
+    );
   }
 
   void finish({String? error}) {

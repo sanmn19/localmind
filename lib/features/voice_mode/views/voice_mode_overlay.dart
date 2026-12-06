@@ -149,10 +149,24 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
   void _handleCenterAction() {
     final state = ref.read(voiceModeProvider);
     if (state.isLoopSession) {
-      // The loop's primary action is Mute (its own control). Tapping the orb
-      // retries a failed session or a wake timeout; it never sends.
-      if (state.phase == VoiceModePhase.error && !state.requiresModels) {
-        ref.read(voiceModeProvider.notifier).startListening();
+      // The orb is the loop's primary control:
+      // - armed/capturing: toggle mute (the bottom Mute pill mirrors it);
+      // - thinking/speaking: interrupt the reply and return to armed;
+      // - restartable/terminal error: retry (rebuilding the controller when the
+      //   terminal path already discarded it).
+      if (state.requiresModels) return;
+      final notifier = ref.read(voiceModeProvider.notifier);
+      switch (state.phase) {
+        case VoiceModePhase.idle:
+        case VoiceModePhase.listening:
+          notifier.toggleMute();
+        case VoiceModePhase.processing:
+        case VoiceModePhase.speaking:
+          unawaited(notifier.interruptLoop());
+        case VoiceModePhase.error:
+          unawaited(notifier.startListening());
+        case VoiceModePhase.sent:
+          break;
       }
       return;
     }
@@ -499,6 +513,7 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                             activeModelSupportsVision,
                         excludeScreenshot: state.excludeScreenshot,
                         isMuted: state.isMuted,
+                        showMute: !state.requiresModels,
                         onEnd: _endSession,
                         onToggleExcludeScreenshot: () {
                           ref

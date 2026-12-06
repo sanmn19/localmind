@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/logger/app_logger.dart';
+import '../../chat/data/models/message.dart';
 import '../../chat/providers/chat_notifier.dart';
 import '../../tts/providers/tts_providers.dart';
 import '../data/mic_voice_audio_source.dart';
@@ -155,6 +156,34 @@ VoiceSessionController buildVoiceSessionController({
   );
 }
 
+/// Creates the native engine for the session controller.
+///
+/// A provider rather than a direct constructor call so tests can inject a fake
+/// engine and observe that the controller is disposed before the engine.
+typedef VoiceEngineFactory =
+    VoiceEngine Function(VoiceModelPaths paths, VoiceWakeMode wakeMode);
+
+final voiceEngineFactoryProvider = Provider<VoiceEngineFactory>((ref) {
+  return (paths, wakeMode) => SherpaVoiceEngine(
+    config: VoiceEngineConfig(paths: paths, wakeMode: wakeMode),
+  );
+});
+
+/// Creates the controller from the resolved audio source, engine, chat and
+/// speech adapters. Overridable so tests can record the controller's disposal.
+typedef VoiceSessionControllerBuilder =
+    VoiceSessionController Function({
+      required MicVoiceAudioSource audio,
+      required VoiceEngine engine,
+      required VoiceChatGateway chat,
+      required VoiceSpeechOutput speech,
+    });
+
+final voiceSessionControllerFactoryProvider =
+    Provider<VoiceSessionControllerBuilder>(
+      (ref) => buildVoiceSessionController,
+    );
+
 /// The hands-free session controller. Nothing starts on read; the voice-mode
 /// notifier calls [VoiceSessionController.start].
 ///
@@ -167,11 +196,9 @@ final voiceSessionControllerProvider = FutureProvider<VoiceSessionController>((
   final paths = await ref.watch(voiceModelPathsProvider.future);
   final wakeMode = ref.watch(voiceWakeModeProvider);
   final audio = ref.watch(voiceAudioSourceProvider);
-  final engine = SherpaVoiceEngine(
-    config: VoiceEngineConfig(paths: paths, wakeMode: wakeMode),
-  );
+  final engine = ref.watch(voiceEngineFactoryProvider)(paths, wakeMode);
 
-  final controller = buildVoiceSessionController(
+  final controller = ref.watch(voiceSessionControllerFactoryProvider)(
     audio: audio,
     engine: engine,
     chat: ref.watch(voiceChatGatewayProvider),
@@ -200,7 +227,6 @@ class ChatVoiceGateway implements VoiceChatGateway {
   StreamController<String>? _output;
   ProviderSubscription<ChatState>? _subscription;
   final Map<String, int> _emittedChars = {};
-  String? _messageId;
   bool _sendStarted = false;
   bool _cancelled = false;
   String? _baselineError;
@@ -213,7 +239,6 @@ class ChatVoiceGateway implements VoiceChatGateway {
     _output = output;
     _sendStarted = false;
     _cancelled = false;
-    _messageId = null;
     _emittedChars.clear();
     _baselineError = _ref.read(chatProvider).errorMessage;
     final generation = ++_generation;
@@ -257,19 +282,23 @@ class ChatVoiceGateway implements VoiceChatGateway {
   void _onState(StreamController<String> output, ChatState state) {
     if (state.isStreaming) _sendStarted = true;
 
-    final message = state.streamingMessage;
-    if (message != null) {
-      if (message.id != _messageId) {
-        _messageId = message.id;
-        _emittedChars.putIfAbsent(message.id, () => 0);
+    // The finalised message replaces the streaming snapshot, but the chat
+    // notifier can cancel its UI timer before the last tokens landed in
+    // `streamingMessage`. Reconcile every message this turn has already seen by
+    // id against `allMessages`/`messages` so the tail is still spoken exactly
+    // once. Reconcile before the live snapshot so a tool-round tail lands
+    // before the next continuation message's first token.
+    if (_emittedChars.isNotEmpty) {
+      for (final id in _emittedChars.keys.toList(growable: false)) {
+        final finalised = _findMessage(state, id);
+        if (finalised != null) _emitSuffix(output, finalised);
       }
-      final emitted = _emittedChars[message.id] ?? 0;
-      final content = message.content;
-      if (content.length > emitted) {
-        _emittedChars[message.id] = content.length;
-        final delta = content.substring(emitted);
-        if (delta.isNotEmpty && !output.isClosed) output.add(delta);
-      }
+    }
+
+    final streaming = state.streamingMessage;
+    if (streaming != null) {
+      _emittedChars.putIfAbsent(streaming.id, () => 0);
+      _emitSuffix(output, streaming);
     }
 
     if (!_sendStarted || state.isStreaming) return;
@@ -279,6 +308,25 @@ class ChatVoiceGateway implements VoiceChatGateway {
       output.addError(StateError(error));
     }
     unawaited(_close(output));
+  }
+
+  void _emitSuffix(StreamController<String> output, Message message) {
+    final emitted = _emittedChars[message.id] ?? 0;
+    final content = message.content;
+    if (content.length <= emitted) return;
+    _emittedChars[message.id] = content.length;
+    final delta = content.substring(emitted);
+    if (delta.isNotEmpty && !output.isClosed) output.add(delta);
+  }
+
+  Message? _findMessage(ChatState state, String id) {
+    for (final message in state.allMessages) {
+      if (message.id == id) return message;
+    }
+    for (final message in state.messages) {
+      if (message.id == id) return message;
+    }
+    return null;
   }
 
   @override

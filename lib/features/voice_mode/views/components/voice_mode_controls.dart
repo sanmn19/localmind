@@ -4,6 +4,15 @@ import 'package:hugeicons/hugeicons.dart';
 import '../../providers/voice_mode_provider.dart';
 import '../../voice_mode_palette.dart';
 
+/// Shared style for the label under the round Stop control. Using it to measure
+/// the reserved label block keeps the centered Mute pill on the Stop circle's
+/// vertical center at any text scale.
+const _controlLabelStyle = TextStyle(
+  fontSize: 11,
+  fontWeight: FontWeight.w600,
+  letterSpacing: 0.2,
+);
+
 /// Bottom control bar for voice mode overlay:
 /// optional screenshot-include toggle, end-call button, primary mic action.
 ///
@@ -16,6 +25,10 @@ class VoiceModeControls extends StatelessWidget {
   final bool excludeScreenshot;
   final bool isMuted;
   final bool isLoop;
+
+  /// Whether the loop has a controller behind the Mute control. False in the
+  /// models-missing state, where no session exists to mute.
+  final bool showMute;
   final VoidCallback onEnd;
   final VoidCallback onToggleExcludeScreenshot;
   final VoidCallback onToggleMute;
@@ -30,6 +43,7 @@ class VoiceModeControls extends StatelessWidget {
     required this.onToggleMute,
     required this.onTapCenter,
     this.isLoop = false,
+    this.showMute = true,
     this.hasPendingScreenshot = false,
     this.excludeScreenshot = false,
   });
@@ -43,22 +57,45 @@ class VoiceModeControls extends StatelessWidget {
     );
 
     if (isLoop) {
+      // Measure the same effective style the Stop label renders with, so the
+      // reserve matches even when the ambient DefaultTextStyle sets a height.
+      final labelStyle = DefaultTextStyle.of(
+        context,
+      ).style.merge(_controlLabelStyle);
+      final labelPainter = TextPainter(
+        text: TextSpan(text: 'Stop', style: labelStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final labelReserve = labelPainter.height + 4;
+
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            _EndCallButton(onTap: onEnd, label: 'Stop'),
-            _PillControl(
-              icon: isMuted
-                  ? HugeIcons.strokeRoundedMicOff02
-                  : HugeIcons.strokeRoundedMic01,
-              label: isMuted ? 'Unmute' : 'Mute',
-              isActive: isMuted,
-              activeColor: accent,
-              onTap: onToggleMute,
+            _EndCallButton(
+              onTap: onEnd,
+              label: 'Stop',
+              controlKey: const ValueKey('voice-stop-control'),
             ),
+            if (showMute)
+              // The bottom reserve mirrors the label under the Stop circle so
+              // both controls share the same visual center line.
+              Padding(
+                padding: EdgeInsets.only(bottom: labelReserve),
+                child: _PillControl(
+                  key: const ValueKey('voice-loop-mute-control'),
+                  icon: isMuted
+                      ? HugeIcons.strokeRoundedMicOff02
+                      : HugeIcons.strokeRoundedMic01,
+                  label: isMuted ? 'Unmute' : 'Mute',
+                  isActive: isMuted,
+                  activeColor: accent,
+                  onTap: onToggleMute,
+                ),
+              ),
             // Balances the 68px stop control so Mute stays centered.
             const SizedBox(width: 68, height: 68),
           ],
@@ -110,12 +147,17 @@ class _EndCallButton extends StatelessWidget {
   final VoidCallback onTap;
   final String? label;
 
-  const _EndCallButton({required this.onTap, this.label});
+  /// Key for the 68px circle itself (not the label column), used by layout
+  /// tests that compare its center with the Mute pill.
+  final Key? controlKey;
+
+  const _EndCallButton({required this.onTap, this.label, this.controlKey});
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final button = GestureDetector(
+      key: controlKey,
       onTap: onTap,
       child: Container(
         width: 68,
@@ -149,10 +191,7 @@ class _EndCallButton extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           label!,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.2,
+          style: _controlLabelStyle.copyWith(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.55)
                 : Colors.black.withValues(alpha: 0.5),
@@ -171,6 +210,7 @@ class _PillControl extends StatelessWidget {
   final VoidCallback onTap;
 
   const _PillControl({
+    super.key,
     required this.icon,
     required this.label,
     required this.isActive,
