@@ -1,0 +1,472 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localmind/features/voice_mode/data/voice_audio_source.dart';
+import 'package:localmind/features/voice_mode/data/voice_chat_gateway.dart';
+import 'package:localmind/features/voice_mode/data/voice_engine.dart';
+import 'package:localmind/features/voice_mode/data/voice_speech_output.dart';
+import 'package:localmind/features/voice_mode/providers/voice_session_controller.dart';
+
+const _defaultWakeTimeout = Duration(seconds: 5);
+
+void main() {
+  group('VoiceSessionController', () {
+    test(
+      'start arms the session, starts audio and engine, and accepts frames',
+      () async {
+        final harness = _harness();
+        await harness.controller.start();
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+        expect(harness.audio.startCalls, 1);
+        expect(harness.engine.startCalls, 1);
+
+        harness.audio.addFrame();
+        await _pump();
+
+        expect(harness.engine.accepted, hasLength(1));
+      },
+    );
+
+    test(
+      'wake and final move to thinking and send the transcript once',
+      () async {
+        final harness = _harness();
+        await harness.controller.start();
+
+        harness.engine.emit(const WakeDetected());
+        expect(harness.snapshot.phase, VoiceSessionPhase.capturing);
+
+        harness.engine.emit(const TranscriptFinal('weather'));
+        await _pump();
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.thinking);
+        expect(harness.chat.sends, ['weather']);
+
+        // A second final before the turn ends must not send again.
+        harness.engine.emit(const TranscriptFinal('weather'));
+        await _pump();
+        expect(harness.chat.sends, ['weather']);
+      },
+    );
+
+    test(
+      'speaks streamed sentences in order then re-arms when chat closes',
+      () async {
+        final harness = _harness();
+        await harness.controller.start();
+        harness.engine.emit(const WakeDetected());
+        harness.engine.emit(const TranscriptFinal('weather'));
+        await _pump();
+
+        harness.chat.addDelta('It is sunny. Take a jacket.');
+        await _pump();
+
+        expect(harness.speech.spoken, ['It is sunny.']);
+        expect(harness.snapshot.phase, VoiceSessionPhase.speaking);
+
+        harness.speech.complete(0);
+        await _pump();
+
+        expect(harness.speech.spoken, ['It is sunny.', 'Take a jacket.']);
+
+        harness.speech.complete(1);
+        await _pump();
+        await harness.chat.closeTurn();
+        await _pump();
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+        expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+      },
+    );
+
+    test('frames without a wake never send a turn', () async {
+      final harness = _harness();
+      await harness.controller.start();
+
+      for (var i = 0; i < 3; i++) {
+        harness.audio.addFrame();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(harness.chat.sends, isEmpty);
+      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+      expect(harness.engine.accepted, hasLength(3));
+    });
+
+    test(
+      'a wake without a final errors with a retry and interrupt re-arms',
+      () async {
+        final harness = _harness(wakeTimeout: const Duration(milliseconds: 50));
+        await harness.controller.start();
+        harness.engine.emit(const WakeDetected());
+        expect(harness.snapshot.phase, VoiceSessionPhase.capturing);
+
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.error);
+        expect(harness.snapshot.error, contains('try again'));
+        expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+
+        await harness.controller.interrupt();
+
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+        expect(harness.snapshot.error, isNull);
+      },
+    );
+
+    test(
+      'interrupt during thinking cancels the turn and ignores late deltas',
+      () async {
+        final harness = _harness();
+        await harness.controller.start();
+        harness.engine.emit(const WakeDetected());
+        harness.engine.emit(const TranscriptFinal('weather'));
+        await _pump();
+        expect(harness.snapshot.phase, VoiceSessionPhase.thinking);
+
+        await harness.controller.interrupt();
+
+        expect(harness.chat.canceled, isTrue);
+        expect(harness.speech.stopped, isTrue);
+        expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+
+        harness.chat.addDelta('A late answer.');
+        await _pump();
+
+        expect(harness.chat.sends, ['weather']);
+        expect(harness.speech.spoken, isEmpty);
+        expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+      },
+    );
+
+    test('interrupt during speaking stops the queue and re-arms', () async {
+      final harness = _harness();
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+      harness.chat.addDelta('It is sunny.');
+      await _pump();
+      expect(harness.speech.spoken, ['It is sunny.']);
+      expect(harness.snapshot.phase, VoiceSessionPhase.speaking);
+
+      await harness.controller.interrupt();
+      harness.speech.complete(0);
+      await _pump();
+
+      expect(harness.speech.spoken, ['It is sunny.']);
+      expect(harness.chat.sends, ['weather']);
+      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+    });
+
+    test('muting drops frames while armed and unmuting resumes', () async {
+      final harness = _harness();
+      await harness.controller.start();
+
+      harness.audio.addFrame();
+      await _pump();
+      expect(harness.engine.accepted, hasLength(1));
+
+      harness.controller.setMuted(true);
+      expect(harness.snapshot.isMuted, isTrue);
+      harness.audio.addFrame();
+      await _pump();
+
+      expect(harness.engine.accepted, hasLength(1));
+      expect(harness.snapshot.phase, VoiceSessionPhase.armed);
+
+      harness.controller.setMuted(false);
+      harness.audio.addFrame();
+      await _pump();
+
+      expect(harness.engine.accepted, hasLength(2));
+    });
+
+    test('frames arriving while speaking are not accepted', () async {
+      final harness = _harness();
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+      harness.chat.addDelta('It is sunny.');
+      await _pump();
+      expect(harness.snapshot.phase, VoiceSessionPhase.speaking);
+      final acceptedBefore = harness.engine.accepted.length;
+
+      harness.audio.addFrame();
+      await _pump();
+
+      expect(harness.engine.accepted, hasLength(acceptedBefore));
+    });
+
+    test('an engine error surfaces, cancels the turn and resets', () async {
+      final harness = _harness();
+      await harness.controller.start();
+
+      harness.engine.emit(const VoiceEngineError('model exploded'));
+      await _pump();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.snapshot.error, contains('model exploded'));
+      expect(harness.chat.canceled, isTrue);
+      expect(harness.speech.stopped, isTrue);
+      expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('a chat stream error cancels the turn and resets', () async {
+      final harness = _harness();
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+
+      harness.chat.addError(StateError('network down'));
+      await _pump();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.snapshot.error, contains('network down'));
+      expect(harness.speech.stopped, isTrue);
+      expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('a speech error cancels the turn and resets', () async {
+      final harness = _harness();
+      await harness.controller.start();
+      harness.engine.emit(const WakeDetected());
+      harness.engine.emit(const TranscriptFinal('weather'));
+      await _pump();
+      harness.speech.failWith = StateError('speaker unavailable');
+
+      harness.chat.addDelta('It is sunny.');
+      await _pump();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.snapshot.error, contains('speaker unavailable'));
+      expect(harness.chat.canceled, isTrue);
+      expect(harness.engine.resetCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('an engine start failure surfaces as an error', () async {
+      final harness = _harness();
+      harness.engine.failStart = StateError('no models');
+
+      await harness.controller.start();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+      expect(harness.snapshot.error, contains('no models'));
+
+      await harness.controller.interrupt();
+
+      // Nothing was loaded, so there is no listening state to return to.
+      expect(harness.snapshot.phase, VoiceSessionPhase.error);
+    });
+
+    test('stop tears down to off and ignores further engine events', () async {
+      final harness = _harness();
+      await harness.controller.start();
+
+      await harness.controller.stop();
+
+      expect(harness.audio.stopCalls, 1);
+      expect(harness.snapshot.phase, VoiceSessionPhase.off);
+
+      harness.engine.emit(const WakeDetected());
+      harness.audio.addFrame();
+      await _pump();
+
+      expect(harness.snapshot.phase, VoiceSessionPhase.off);
+      expect(harness.chat.sends, isEmpty);
+    });
+  });
+}
+
+Future<void> _pump() => pumpEventQueue(times: 20);
+
+_Harness _harness({Duration wakeTimeout = _defaultWakeTimeout}) {
+  final harness = _Harness(wakeTimeout: wakeTimeout);
+  addTearDown(harness.dispose);
+  return harness;
+}
+
+class _Harness {
+  _Harness({required Duration wakeTimeout})
+    : audio = _FakeAudioSource(),
+      engine = _FakeVoiceEngine(),
+      chat = _FakeChat(),
+      speech = _FakeSpeech() {
+    controller = VoiceSessionController(
+      audio: audio,
+      engine: engine,
+      chat: chat,
+      speech: speech,
+      wakeTimeout: wakeTimeout,
+    );
+    subscription = controller.snapshots.listen(states.add);
+  }
+
+  final _FakeAudioSource audio;
+  final _FakeVoiceEngine engine;
+  final _FakeChat chat;
+  final _FakeSpeech speech;
+  final states = <VoiceSessionSnapshot>[];
+
+  late final VoiceSessionController controller;
+  late final StreamSubscription<VoiceSessionSnapshot> subscription;
+
+  VoiceSessionSnapshot get snapshot => states.last;
+
+  Future<void> dispose() async {
+    await controller.stop();
+    await subscription.cancel();
+    await audio.close();
+    await engine.close();
+    await chat.closeAll();
+  }
+}
+
+class _FakeAudioSource implements VoiceAudioSource {
+  final _frames = StreamController<VoiceAudioFrame>.broadcast(sync: true);
+  var startCalls = 0;
+  var stopCalls = 0;
+
+  @override
+  Stream<VoiceAudioFrame> get frames => _frames.stream;
+
+  @override
+  Future<void> start() async {
+    startCalls++;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+  }
+
+  void addFrame() {
+    _frames.add(
+      VoiceAudioFrame(
+        samples: Float32List(320),
+        sampleRate: 16000,
+        capturedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> close() async {
+    if (!_frames.isClosed) await _frames.close();
+  }
+}
+
+class _FakeVoiceEngine implements VoiceEngine {
+  final _events = StreamController<VoiceEngineEvent>.broadcast(sync: true);
+  final accepted = <Float32List>[];
+  var startCalls = 0;
+  var resetCalls = 0;
+  Object? failStart;
+
+  @override
+  Stream<VoiceEngineEvent> get events => _events.stream;
+
+  @override
+  Future<void> start() async {
+    startCalls++;
+    final failure = failStart;
+    if (failure != null) {
+      failStart = null;
+      throw failure;
+    }
+  }
+
+  @override
+  void accept(Float32List samples) {
+    accepted.add(samples);
+  }
+
+  @override
+  void reset() {
+    resetCalls++;
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (!_events.isClosed) await _events.close();
+  }
+
+  void emit(VoiceEngineEvent event) {
+    _events.add(event);
+  }
+
+  Future<void> close() async {
+    if (!_events.isClosed) await _events.close();
+  }
+}
+
+class _FakeChat implements VoiceChatGateway {
+  final sends = <String>[];
+  final _turns = <StreamController<String>>[];
+  var canceled = false;
+
+  StreamController<String> get current => _turns.last;
+
+  @override
+  Stream<String> send(String text) {
+    sends.add(text);
+    final controller = StreamController<String>();
+    _turns.add(controller);
+    return controller.stream;
+  }
+
+  @override
+  Future<void> cancel() async {
+    canceled = true;
+  }
+
+  void addDelta(String delta) {
+    current.add(delta);
+  }
+
+  void addError(Object error) {
+    current.addError(error);
+  }
+
+  Future<void> closeTurn() => current.close();
+
+  Future<void> closeAll() async {
+    for (final turn in _turns) {
+      if (!turn.isClosed) await turn.close();
+    }
+  }
+}
+
+class _FakeSpeech implements VoiceSpeechOutput {
+  final spoken = <String>[];
+  final _pending = <Completer<void>>[];
+  var stopped = false;
+  Object? failWith;
+
+  @override
+  Future<void> speakAndWait(String text) {
+    spoken.add(text);
+    final failure = failWith;
+    if (failure != null) {
+      failWith = null;
+      return Future<void>.error(failure);
+    }
+    final completer = Completer<void>();
+    _pending.add(completer);
+    return completer.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopped = true;
+  }
+
+  void complete(int index) {
+    final completer = _pending[index];
+    if (!completer.isCompleted) completer.complete();
+  }
+}
