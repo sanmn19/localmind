@@ -31,6 +31,7 @@ import '../../on_device/providers/on_device_providers.dart';
 import '../../personas/providers/personas_providers.dart';
 import '../../servers/data/models/server.dart';
 import '../../servers/providers/server_providers.dart';
+import '../../voice_mode/views/voice_models_screen.dart';
 import '../data/models/app_settings.dart';
 import 'data_backup_actions.dart';
 
@@ -312,6 +313,14 @@ class _SettingsViewsState extends ConsumerState<SettingsViews> {
           icon: HugeIcons.strokeRoundedVoice,
           label: l10n.manage_tts_models,
           onPressed: () => context.push(AppRoutes.ttsModels),
+        ),
+        _SectionActionButton(
+          icon: HugeIcons.strokeRoundedMic01,
+          label: 'Voice models',
+          description: 'Wake word and speech recognition (on-device)',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const VoiceModelsScreen()),
+          ),
         ),
       ],
     );
@@ -2452,12 +2461,14 @@ class _SectionActionButton extends StatelessWidget implements _Searchable {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.description,
     this.keywords = const [],
     this.external = false,
   });
 
   final List<List<dynamic>> icon;
   final String label;
+  final String? description;
   final VoidCallback onPressed;
 
   /// Extra words this row answers to, such as the options it leads to.
@@ -2467,7 +2478,11 @@ class _SectionActionButton extends StatelessWidget implements _Searchable {
   final bool external;
 
   @override
-  List<String> searchTerms(AppLocalizations l10n) => [label, ...keywords];
+  List<String> searchTerms(AppLocalizations l10n) => [
+    label,
+    ?description,
+    ...keywords,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -2483,7 +2498,9 @@ class _SectionActionButton extends StatelessWidget implements _Searchable {
               color: Theme.of(context).colorScheme.onSurface,
             ),
             const SizedBox(width: 12),
-            Expanded(child: _RowLabel(label: label)),
+            Expanded(
+              child: _RowLabel(label: label, description: description),
+            ),
             HugeIcon(
               icon: external
                   ? HugeIcons.strokeRoundedArrowUpRight01

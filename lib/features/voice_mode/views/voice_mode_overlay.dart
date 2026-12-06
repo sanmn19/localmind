@@ -21,10 +21,12 @@ import '../../servers/providers/server_providers.dart';
 import '../../tts/providers/tts_providers.dart';
 import '../../tts/views/tts_model_manager_screen.dart';
 import '../providers/voice_mode_provider.dart';
+import '../providers/voice_session_providers.dart';
 import '../voice_mode_palette.dart';
 import 'components/voice_mode_controls.dart';
 import 'components/voice_transcript.dart';
 import 'components/voice_visualizer.dart';
+import 'voice_models_screen.dart';
 
 /// Full-screen voice-to-voice conversation overlay.
 ///
@@ -807,11 +809,20 @@ class _ToolWarningBanner extends StatelessWidget {
 }
 
 /// Prompt shown on Android when the local loop models are not installed.
-class _VoiceModelDownloadPrompt extends StatelessWidget {
+class _VoiceModelDownloadPrompt extends ConsumerWidget {
   const _VoiceModelDownloadPrompt();
 
+  Future<void> _openVoiceModels(BuildContext context, WidgetRef ref) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const VoiceModelsScreen()),
+    );
+    if (!context.mounted) return;
+    // The user may have installed the missing models; re-check the loop.
+    ref.invalidate(voiceLoopAvailableProvider);
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final foreground = isDark ? Colors.white : const Color(0xFF25243A);
     final accent = VoiceModePalette.accentFor(
@@ -864,15 +875,7 @@ class _VoiceModelDownloadPrompt extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           TextButton(
-            onPressed: () {
-              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Voice model downloads arrive in the model manager.',
-                  ),
-                ),
-              );
-            },
+            onPressed: () => _openVoiceModels(context, ref),
             child: Text(
               'Open voice models',
               style: TextStyle(color: accent, fontWeight: FontWeight.w700),
