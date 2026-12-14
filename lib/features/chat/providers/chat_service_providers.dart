@@ -14,6 +14,7 @@ import 'package:localmind/features/on_device/data/on_device_llama_service.dart';
 import 'package:localmind/features/on_device/data/models/on_device_model.dart';
 import 'package:localmind/features/on_device/data/on_device_mlx_service.dart';
 import '../data/chat_service.dart';
+import '../data/context_compactor.dart';
 import '../data/smart_reply_service.dart';
 import '../data/chat_completion_notifier.dart';
 import '../data/tool_approval_notifier.dart';
@@ -127,6 +128,10 @@ final chatCompletionNotifierProvider = Provider<ChatCompletionNotifier>(
 
 final toolApprovalPolicyProvider = Provider<ToolApprovalPolicy>(
   (ref) => ToolApprovalPolicy(ref.watch(sharedPreferencesProvider)),
+);
+
+final chatCompactionStoreProvider = Provider<ChatCompactionStore>(
+  (ref) => ChatCompactionStore(ref.watch(sharedPreferencesProvider)),
 );
 
 final toolApprovalNotifierProvider = Provider<ToolApprovalNotifier>(

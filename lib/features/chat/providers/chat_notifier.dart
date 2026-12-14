@@ -32,6 +32,7 @@ import 'package:localmind/features/servers/data/models/server.dart';
 import 'package:localmind/features/servers/providers/server_providers.dart';
 import 'package:localmind/objectbox.g.dart';
 import '../data/chat_service.dart';
+import '../data/context_compactor.dart';
 import '../data/context_window.dart';
 import '../data/tool_approval_notifier.dart';
 import '../data/tool_approval_policy.dart';
@@ -97,6 +98,10 @@ class ChatState {
   final List<Message> messages;
   final List<Message> allMessages;
   final bool isStreaming;
+
+  /// True while older turns are being summarized to fit the context window.
+  /// The composer is frozen for the duration: no sends, edits or tool actions.
+  final bool isCompacting;
   final bool isLoading;
   final String? errorMessage;
   final Message? streamingMessage;
@@ -107,6 +112,7 @@ class ChatState {
     this.messages = const [],
     this.allMessages = const [],
     this.isStreaming = false,
+    this.isCompacting = false,
     this.isLoading = false,
     this.errorMessage,
     this.streamingMessage,
@@ -118,6 +124,7 @@ class ChatState {
     List<Message>? messages,
     List<Message>? allMessages,
     bool? isStreaming,
+    bool? isCompacting,
     bool? isLoading,
     String? errorMessage,
     Message? streamingMessage,
@@ -131,6 +138,7 @@ class ChatState {
       messages: messages ?? this.messages,
       allMessages: allMessages ?? this.allMessages,
       isStreaming: isStreaming ?? this.isStreaming,
+      isCompacting: isCompacting ?? this.isCompacting,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       streamingMessage: clearStreaming
@@ -937,6 +945,7 @@ class ChatNotifier extends Notifier<ChatState> {
   }
 
   Future<void> sendMessage(String content, {List<File>? attachments}) async {
+    if (state.isCompacting) return;
     if (_blockIfOnDeviceBusy()) return;
     final target = ref.read(activeChatTargetProvider);
     final server = target.server;
@@ -1090,8 +1099,13 @@ class ChatNotifier extends Notifier<ChatState> {
     session.resetCheckpointMetrics();
     session.updateSavedMetrics(assistantMessage);
 
-    final messagesForApi = _buildMessagesForApi(
-      selectedModel,
+    final messagesForApi = await _buildCompactedMessages(
+      selectedModel: selectedModel,
+      assistantMessage: assistantMessage,
+      continueGeneration: false,
+      server: server,
+      effectiveModelId: effectiveModelId,
+      chatService: chatService,
       memoriesSection: await _buildMemoriesSection(state.messages),
     );
 
@@ -1450,6 +1464,7 @@ class ChatNotifier extends Notifier<ChatState> {
     required MessageRole role,
     List<File>? attachments,
   }) async {
+    if (state.isCompacting) return;
     final server = ref.read(activeServerProvider);
     if (server == null) {
       state = state.copyWith(errorMessage: 'No server connected');
@@ -1542,15 +1557,6 @@ class ChatNotifier extends Notifier<ChatState> {
     }
   }
 
-  List<Message> _buildMessagesForApi(
-    ModelInfo? selectedModel, {
-    String? memoriesSection,
-  }) => _assembleApiMessages(
-        selectedModel,
-        state.messages,
-        memoriesSection: memoriesSection,
-      );
-
   /// Retrieves the memories relevant to the latest user turn and renders the
   /// `# Memories` section. Best-effort: a failure never blocks the request.
   Future<String?> _buildMemoriesSection(
@@ -1590,6 +1596,149 @@ class ChatNotifier extends Notifier<ChatState> {
   /// back in from `allMessages` and truncates to the context window. One
   /// path so fork contexts can never drift from what the main thread sends.
   List<Message> _assembleApiMessages(
+    ModelInfo? selectedModel,
+    List<Message> mainTimeline, {
+    String? memoriesSection,
+  }) {
+    final contextLength = ref.read(chatParamsProvider).contextLength;
+    return _truncateToContextWindow(
+      _composeApiMessages(
+        selectedModel,
+        mainTimeline,
+        memoriesSection: memoriesSection,
+      ),
+      contextLength,
+    );
+  }
+
+  /// Builds the outgoing wire with Claude/opencode-style compaction applied.
+  ///
+  /// The composed (untruncated) wire is compacted when it nears the context
+  /// budget, then truncated as usual. The summary is stored per conversation,
+  /// so later sends reuse it and only fold in the rows that newly fall out of
+  /// the window.
+  Future<List<Message>> _buildCompactedMessages({
+    required ModelInfo? selectedModel,
+    required Message assistantMessage,
+    required bool continueGeneration,
+    required Server server,
+    required String effectiveModelId,
+    required ChatService chatService,
+    String? memoriesSection,
+  }) async {
+    final composed = _composeApiMessages(
+      selectedModel,
+      state.messages,
+      memoriesSection: memoriesSection,
+    );
+    if (continueGeneration &&
+        composed.isNotEmpty &&
+        composed.last.role == MessageRole.assistant) {
+      composed[composed.length - 1] = assistantMessage.copyWith(
+        status: MessageStatus.complete,
+        isProcessing: false,
+      );
+    }
+
+    final params = ref.read(chatParamsProvider);
+    var wire = composed;
+    // Compaction is best-effort: it must never block a send (preferences may
+    // be unavailable early in boot or in tests, and summarization can fail).
+    try {
+      final store = ref.read(chatCompactionStoreProvider);
+      final conversationId = assistantMessage.conversationId;
+      final existing = store.read(conversationId);
+      // Freeze the chat for the duration of the summarization call: no sends,
+      // edits or tool actions can interleave with it.
+      if (ContextCompactor.shouldCompact(
+        timeline: composed,
+        existing: existing,
+        contextLength: params.contextLength,
+      )) {
+        if (ref.mounted) state = state.copyWith(isCompacting: true);
+      }
+      final result = await const ContextCompactor().compact(
+        timeline: composed,
+        existing: existing,
+        contextLength: params.contextLength,
+        summarize: (transcript) => _summarizeContext(
+          transcript: transcript,
+          server: server,
+          effectiveModelId: effectiveModelId,
+          chatService: chatService,
+          params: params,
+        ),
+      );
+      wire = result.messages;
+      if (result.compacted && result.compaction != null) {
+        await store.write(conversationId, result.compaction!);
+        Log.info('Compacted context for conversation $conversationId');
+      }
+    } catch (error) {
+      Log.warning('Context compaction skipped: $error');
+    } finally {
+      if (ref.mounted && state.isCompacting) {
+        state = state.copyWith(isCompacting: false);
+      }
+    }
+    return _truncateToContextWindow(wire, params.contextLength);
+  }
+
+  /// The summarization call that backs compaction: one tool-less, non-streamed
+  /// request against the chat's own model. Returns null on any failure so the
+  /// send proceeds with the uncompacted wire (best-effort, never blocking).
+  Future<String?> _summarizeContext({
+    required String transcript,
+    required Server server,
+    required String effectiveModelId,
+    required ChatService chatService,
+    required ChatParameters params,
+  }) async {
+    if (transcript.trim().isEmpty) return null;
+    final buffer = StringBuffer();
+    try {
+      await for (final response in chatService.sendMessage(
+        server: server,
+        modelId: effectiveModelId,
+        messages: [
+          Message(
+            id: 'compaction-request',
+            conversationId: _currentConversationId ?? '',
+            role: MessageRole.user,
+            content:
+                'You are compacting a long chat so it fits the model\'s '
+                'context window. Write a dense summary of the conversation '
+                'below. Keep: the user\'s goal and constraints, decisions '
+                'made, facts and figures, tool findings (names, numbers, '
+                'URLs), and any pending work. Use short sections and bullets. '
+                'Do not add commentary.\n\n$transcript',
+            createdAt: DateTime.now(),
+          ),
+        ],
+        params: params.copyWith(
+          maxTokens: (params.contextLength ~/ 6).clamp(1024, 3000),
+          sendTemperature: false,
+          sendTopP: false,
+        ),
+        tools: const [],
+      )) {
+        if (response.type == ChatResponseType.message) {
+          buffer.write(response.content ?? '');
+        } else if (response.type == ChatResponseType.error) {
+          return null;
+        }
+      }
+    } catch (_) {
+      return null;
+    }
+    final text = buffer.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  /// The wire BEFORE the context-window cut: system row, the resolved
+  /// timeline and the spliced tool-chain rows. Compaction needs this
+  /// untruncated form so it can summarize instead of dropping.
+  List<Message> _composeApiMessages(
     ModelInfo? selectedModel,
     List<Message> mainTimeline, {
     String? memoriesSection,
@@ -1681,10 +1830,7 @@ class ChatNotifier extends Notifier<ChatState> {
     // variants). The model still needs every round's
     // assistant(tool_calls) + tool(result) protocol pair, so splice those
     // rows back in from allMessages ahead of the turn's tail.
-    final spliced = spliceToolChainContext(messages, state.allMessages);
-
-    final contextLength = ref.read(chatParamsProvider).contextLength;
-    return _truncateToContextWindow(spliced, contextLength);
+    return spliceToolChainContext(messages, state.allMessages);
   }
 
   /// Re-inserts a tool-chain turn's history ahead of its assistant tail.
@@ -1776,25 +1922,6 @@ class ChatNotifier extends Notifier<ChatState> {
     // taking nextThreadOrder. Rows at or below the tail's order that their
     // group pairs with it belong to the chain leading to this tail.
     return row.threadOrder <= tail.threadOrder;
-  }
-
-  List<Message> _buildMessagesForContinue(
-    ModelInfo? selectedModel,
-    Message assistantMessage, {
-    String? memoriesSection,
-  }) {
-    final messages = _buildMessagesForApi(
-      selectedModel,
-      memoriesSection: memoriesSection,
-    );
-    if (messages.isEmpty) return messages;
-    if (messages.last.role != MessageRole.assistant) return messages;
-
-    messages[messages.length - 1] = assistantMessage.copyWith(
-      status: MessageStatus.complete,
-      isProcessing: false,
-    );
-    return messages;
   }
 
   String? _getPersonaSystemPrompt() {
@@ -2258,6 +2385,7 @@ class ChatNotifier extends Notifier<ChatState> {
   }
 
   Future<void> retryLastMessage() async {
+    if (state.isCompacting) return;
     if (_blockIfOnDeviceBusy()) return;
     final messages = state.messages;
     if (messages.isEmpty) return;
@@ -2307,6 +2435,7 @@ class ChatNotifier extends Notifier<ChatState> {
   }
 
   Future<void> continueFromMessage(String messageId) async {
+    if (state.isCompacting) return;
     if (_blockIfOnDeviceBusy()) return;
     final messages = state.messages;
     if (messages.isEmpty || messages.last.id != messageId) return;
@@ -2355,6 +2484,7 @@ class ChatNotifier extends Notifier<ChatState> {
   }
 
   Future<void> cycleMessageVariant(String messageId, int direction) async {
+    if (state.isCompacting) return;
     Message? displayMsg;
     for (final m in state.messages) {
       if (m.id == messageId) {
@@ -2399,6 +2529,7 @@ class ChatNotifier extends Notifier<ChatState> {
   }
 
   Future<void> retryMessage(String messageId) async {
+    if (state.isCompacting) return;
     if (_blockIfOnDeviceBusy()) return;
     if (state.isStreaming || _isRegenerating) return;
     _isRegenerating = true;
@@ -2620,7 +2751,7 @@ class ChatNotifier extends Notifier<ChatState> {
     if (!ref.mounted) return;
 
     // Persist the assistant+tool messages into state.allMessages so future
-    // `_buildMessagesForApi(selectedModel)` calls (used by the follow-up
+    // `_buildCompactedMessages(...)` calls (used by the follow-up
     // stream) include them. Without this the next request would be missing
     // the tool history and the model would re-emit the same tool call.
     final newAll = [
@@ -3124,16 +3255,15 @@ class ChatNotifier extends Notifier<ChatState> {
     final chatParams = ref.read(chatParamsProvider);
 
     final memoriesSection = await _buildMemoriesSection(state.messages);
-    final messagesForApi = continueGeneration
-        ? _buildMessagesForContinue(
-            selectedModel,
-            assistantMessage,
-            memoriesSection: memoriesSection,
-          )
-        : _buildMessagesForApi(
-            selectedModel,
-            memoriesSection: memoriesSection,
-          );
+    final messagesForApi = await _buildCompactedMessages(
+      selectedModel: selectedModel,
+      assistantMessage: assistantMessage,
+      continueGeneration: continueGeneration,
+      server: server,
+      effectiveModelId: effectiveModelId,
+      chatService: chatService,
+      memoriesSection: memoriesSection,
+    );
 
     try {
       session.resetStreamMetrics();
@@ -3446,6 +3576,7 @@ class ChatNotifier extends Notifier<ChatState> {
   }
 
   Future<void> editAssistantMessage(String messageId, String newContent) async {
+    if (state.isCompacting) return;
     final messageIndex = state.messages.indexWhere((m) => m.id == messageId);
     if (messageIndex == -1) return;
 
@@ -3463,6 +3594,7 @@ class ChatNotifier extends Notifier<ChatState> {
   }
 
   Future<void> branchFromMessage(String messageId) async {
+    if (state.isCompacting) return;
     final messageIndex = state.messages.indexWhere((m) => m.id == messageId);
     if (messageIndex == -1) return;
 

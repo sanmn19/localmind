@@ -1467,6 +1467,30 @@ abstract class AppLocalizations {
   /// **'New Chat MCP Default'**
   String get new_chat_mcp_default;
 
+  /// Toggle that skips the per-call tool approval card for every tool
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-approve all tools'**
+  String get auto_approve_all_tools;
+
+  /// Description under the auto-approve-all-tools toggle
+  ///
+  /// In en, this message translates to:
+  /// **'Runs every tool call without asking, including terminal commands, mail sends, skill and memory changes. Turn off to review each call.'**
+  String get auto_approve_all_tools_desc;
+
+  /// Shown in place of the composer while older turns are summarized to fit the model context window
+  ///
+  /// In en, this message translates to:
+  /// **'Compacting context…'**
+  String get compacting_context;
+
+  /// Second line under the compacting label explaining why the composer is disabled
+  ///
+  /// In en, this message translates to:
+  /// **'Summarizing earlier messages so the chat fits the model\'s window'**
+  String get compacting_context_hint;
+
   /// Toggle for data indicator visibility
   ///
   /// In en, this message translates to:

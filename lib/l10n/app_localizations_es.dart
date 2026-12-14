@@ -750,6 +750,20 @@ class AppLocalizationsEs extends AppLocalizations {
   String get new_chat_mcp_default => 'Nuevo chat MCP predeterminado';
 
   @override
+  String get auto_approve_all_tools => 'Auto-approve all tools';
+
+  @override
+  String get auto_approve_all_tools_desc =>
+      'Runs every tool call without asking, including terminal commands, mail sends, skill and memory changes. Turn off to review each call.';
+
+  @override
+  String get compacting_context => 'Compacting context…';
+
+  @override
+  String get compacting_context_hint =>
+      'Summarizing earlier messages so the chat fits the model\'s window';
+
+  @override
   String get show_data_indicator => 'Mostrar indicador de datos';
 
   @override

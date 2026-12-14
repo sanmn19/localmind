@@ -982,6 +982,22 @@
   "@new_chat_mcp_default": {
     "description": "Toggle for MCP default in new chats"
   },
+  "auto_approve_all_tools": "Auto-approve all tools",
+  "@auto_approve_all_tools": {
+    "description": "Toggle that skips the per-call tool approval card for every tool"
+  },
+  "auto_approve_all_tools_desc": "Runs every tool call without asking, including terminal commands, mail sends, skill and memory changes. Turn off to review each call.",
+  "@auto_approve_all_tools_desc": {
+    "description": "Description under the auto-approve-all-tools toggle"
+  },
+  "compacting_context": "Compacting context…",
+  "@compacting_context": {
+    "description": "Shown in place of the composer while older turns are summarized to fit the model context window"
+  },
+  "compacting_context_hint": "Summarizing earlier messages so the chat fits the model's window",
+  "@compacting_context_hint": {
+    "description": "Second line under the compacting label explaining why the composer is disabled"
+  },
   "show_data_indicator": "Show Data Indicator",
   "@show_data_indicator": {
     "description": "Toggle for data indicator visibility"
