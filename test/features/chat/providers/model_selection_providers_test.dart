@@ -181,6 +181,79 @@ void main() {
       },
     );
 
+    test('selects the only model a provider exposes', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          activeServerProvider.overrideWith(_StubCloudActiveServer.new),
+          connectionStatusProvider.overrideWith(
+            _StubConnectedStatusNotifier.new,
+          ),
+          availableModelsProvider(
+            'server-1',
+          ).overrideWith((ref) async => [_singleModel()]),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(autoSelectFirstLoadedModelProvider.future);
+
+      expect(container.read(selectedModelProvider)?.id, 'only-model');
+    });
+
+    test(
+      'leaves the selection empty when a provider exposes several models',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+
+        final container = ProviderContainer(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            activeServerProvider.overrideWith(_StubCloudActiveServer.new),
+            connectionStatusProvider.overrideWith(
+              _StubConnectedStatusNotifier.new,
+            ),
+            availableModelsProvider(
+              'server-1',
+            ).overrideWith((ref) async => _models()),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(autoSelectFirstLoadedModelProvider.future);
+
+        expect(container.read(selectedModelProvider), isNull);
+      },
+    );
+
+    test('an explicit selection wins over the only model', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          activeServerProvider.overrideWith(_StubCloudActiveServer.new),
+          connectionStatusProvider.overrideWith(
+            _StubConnectedStatusNotifier.new,
+          ),
+          availableModelsProvider(
+            'server-1',
+          ).overrideWith((ref) async => [_singleModel(), ..._models()]),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(selectedModelProvider.notifier).setModel(_models().last);
+
+      await container.read(autoSelectFirstLoadedModelProvider.future);
+
+      expect(container.read(selectedModelProvider)?.id, 'model-b');
+    });
+
     test('selects the default model for cloud providers', () async {
       SharedPreferences.setMockInitialValues({
         'appSettings': AppSettings(
@@ -249,6 +322,13 @@ void main() {
     );
   });
 }
+
+ModelInfo _singleModel() => ModelInfo(
+  id: 'only-model',
+  name: 'Only Model',
+  serverType: ServerType.openAICompatible,
+  serverId: 'server-1',
+);
 
 List<ModelInfo> _models() => [
   ModelInfo(
