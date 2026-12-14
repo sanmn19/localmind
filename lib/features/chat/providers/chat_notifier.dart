@@ -32,6 +32,7 @@ import 'package:localmind/features/servers/data/models/server.dart';
 import 'package:localmind/features/servers/providers/server_providers.dart';
 import 'package:localmind/objectbox.g.dart';
 import '../data/chat_service.dart';
+import '../data/context_window.dart';
 import '../data/tool_approval_notifier.dart';
 import '../data/tool_approval_policy.dart';
 import '../../mcp/data/device_mcp_server.dart' show parseScreenshotAttachPath;
@@ -594,6 +595,20 @@ class ChatNotifier extends Notifier<ChatState> {
     }
     if (!ref.mounted) return;
     _currentConversationId = conversation.id;
+    // Older chats can carry an output limit that can never fit their input
+    // budget (prompt + max_tokens > window on every send). Clear it once so
+    // the chat works again instead of being throwaway.
+    if (conversation.hasInvalidOutputLimit) {
+      Log.info(
+        'Healing chat ${conversation.id}: max_tokens ${conversation.maxTokens} '
+        '>= context ${conversation.contextLength}',
+      );
+      unawaited(
+        ref
+            .read(conv.conversationsProvider.notifier)
+            .updateChatParams(conversation.id, clearMaxTokens: true),
+      );
+    }
     ref.read(smartReplyServiceProvider).reset();
     state = state.copyWith(
       isLoading: true,
@@ -1827,23 +1842,7 @@ class ChatNotifier extends Notifier<ChatState> {
     // fork's anchor row. mainTimelineUpTo re-pins the anchor to the slice
     // tail after this truncation, so callers needing the anchor present for
     // the fork wire must not call this helper bare.
-    if (messages.isEmpty) return messages;
-
-    int estimatedTokens = 0;
-    final result = <Message>[];
-    const tokensPerChar = 4;
-
-    for (int i = messages.length - 1; i >= 0; i--) {
-      final message = messages[i];
-      estimatedTokens += (message.content.length / tokensPerChar).ceil();
-
-      if (estimatedTokens > contextLength) {
-        break;
-      }
-      result.insert(0, message);
-    }
-
-    return result;
+    return truncateToContextWindow(messages, contextLength);
   }
 
   /// Fork-context slice (selection-fork feature): the composed API history

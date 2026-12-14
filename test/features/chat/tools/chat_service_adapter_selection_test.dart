@@ -638,7 +638,7 @@ void main() {
         expect(
           parsed!.message,
           'The conversation is longer than the model\'s context window. '
-          'Increase `num_ctx` for the model or start a new chat.',
+          'Start a new chat or remove large attachments.',
         );
         expect(parsed.type, 'exceed_context_size_error');
         expect(parsed.code, '400');

@@ -466,6 +466,7 @@ class ServerApiService {
                 _parseParameterString(paramsString) ??
                 _paramCountFromMeta(finalMeta['n_params']),
             contextLength:
+                _toInt(item['max_model_len']) ??
                 _toInt(item['max_context_length']) ??
                 _toInt(finalMeta['n_ctx_train']),
             fileSize: _toInt(item['size_bytes']) ?? _toInt(finalMeta['size']),

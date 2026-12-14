@@ -12,6 +12,7 @@ import 'models/mcp_integration.dart';
 import 'tools/tool_definition.dart';
 import '../../../core/models/enums.dart';
 import '../../../core/utils/json_safe.dart';
+import '../../../core/utils/utf16_safe.dart';
 import '../../../core/logger/app_logger.dart';
 import '../../on_device/data/on_device_gemma_service.dart';
 import '../../on_device/data/on_device_chat_service.dart';
@@ -24,6 +25,7 @@ import 'tools/adapters/openrouter_tool_adapter.dart';
 import 'tools/adapters/ollama_tool_adapter.dart';
 import 'chat_api_error.dart';
 import 'chat_error_formatter.dart';
+import 'context_window.dart';
 import '../providers/chat_reasoning_providers.dart';
 
 abstract class ChatService {
@@ -230,13 +232,18 @@ class LMStudioChatService implements ChatService {
         : await _buildNativeInputString(messages, continueGeneration);
     systemPrompt = _extractSystemPrompt(messages) ?? params.systemPrompt ?? '';
 
+    final promptTokens = _estimateNativeInputTokens(input);
     final body = <String, dynamic>{
       'model': modelId,
       'input': input,
       if (systemPrompt.isNotEmpty) 'system_prompt': systemPrompt,
       if (params.sendTemperature) 'temperature': params.temperature,
       if (params.sendTopP) 'top_p': params.topP,
-      'max_output_tokens': params.maxTokens,
+      'max_output_tokens': clampMaxOutputTokens(
+        requested: params.maxTokens,
+        contextLength: params.contextLength,
+        promptTokens: promptTokens,
+      ),
       'stream': true,
     };
 
@@ -279,7 +286,7 @@ class LMStudioChatService implements ChatService {
     try {
       final response = await _dio.post<ResponseBody>(
         server.chatEndpoint,
-        data: body,
+        data: sanitizeJsonWire(body),
         options: Options(
           responseType: ResponseType.stream,
           headers: {
@@ -691,12 +698,28 @@ class OpenAICompatibleChatService implements ChatService {
     // enable_thinking" errors from servers running thinking models.
     _normalizeAssistantPrefill(apiMessages, continueGeneration);
 
+    final toolsPayload = tools != null && tools.isNotEmpty
+        ? toolAdapter.buildToolDefinitionPayload(tools)
+        : null;
+    // A `Max tokens` value near the model window makes the server reject every
+    // request: prompt + output limit must fit the context.
+    final promptTokens = estimateApiMessagesTokens(
+      apiMessages,
+      extraPromptTokens: toolsPayload == null
+          ? 0
+          : (jsonEncode(toolsPayload).length / contextCharsPerToken).ceil(),
+    );
+
     final body = <String, dynamic>{
       'model': modelId,
       'messages': apiMessages,
       if (params.sendTemperature) 'temperature': params.temperature,
       if (params.sendTopP) 'top_p': params.topP,
-      'max_tokens': params.maxTokens,
+      'max_tokens': clampMaxOutputTokens(
+        requested: params.maxTokens,
+        contextLength: params.contextLength,
+        promptTokens: promptTokens,
+      ),
       'stream': true,
     };
     _applyOpenAICompatibleReasoningControl(body, params);
@@ -705,11 +728,8 @@ class OpenAICompatibleChatService implements ChatService {
       body['integrations'] = integrations.map((i) => i.toApiJson()).toList();
     }
 
-    if (tools != null && tools.isNotEmpty) {
-      final toolsPayload = toolAdapter.buildToolDefinitionPayload(tools);
-      if (toolsPayload.containsKey('tools')) {
-        body['tools'] = toolsPayload['tools'];
-      }
+    if (toolsPayload != null && toolsPayload.containsKey('tools')) {
+      body['tools'] = toolsPayload['tools'];
     }
 
     Log.debug(
@@ -719,9 +739,14 @@ class OpenAICompatibleChatService implements ChatService {
     try {
       final response = await _dio.post<ResponseBody>(
         server.chatEndpoint,
-        data: body,
+        data: sanitizeJsonWire(body),
         options: Options(
           responseType: ResponseType.stream,
+          // Accept 4xx/5xx so the provider's JSON error body can be read.
+          // Letting Dio throw here loses the stream, and the bubble fell back
+          // to the generic "server rejected the request" text even when the
+          // server explained the rejection (e.g. an empty conversation).
+          validateStatus: (status) => status != null,
           headers: {
             'Content-Type': 'application/json',
             ...buildServerAuthHeaders(server),
@@ -730,7 +755,23 @@ class OpenAICompatibleChatService implements ChatService {
         cancelToken: _cancelToken,
       );
 
-      final stream = response.data!.stream.cast<List<int>>().transform(
+      final responseBody = response.data!;
+      final statusCode = response.statusCode ?? 0;
+      if (statusCode < 200 || statusCode >= 300) {
+        final rawError = await responseBody.stream
+            .cast<List<int>>()
+            .transform(utf8.decoder)
+            .join();
+        final formatted = ChatErrorFormatter.formatBody(
+          rawError,
+          statusCode: statusCode,
+        );
+        Log.error('OpenAICompatible HTTP $statusCode: $formatted');
+        yield ChatResponse(type: ChatResponseType.error, content: formatted);
+        return;
+      }
+
+      final stream = responseBody.stream.cast<List<int>>().transform(
         utf8.decoder,
       );
       String buffer = '';
@@ -965,6 +1006,16 @@ class OllamaChatService implements ChatService {
     // `message.thinking` (see ollama/ollama#17187 and localmind#78).
     _normalizeAssistantPrefill(apiMessages, continueGeneration);
 
+    final toolsPayload = tools != null && tools.isNotEmpty
+        ? toolAdapter.buildToolDefinitionPayload(tools)
+        : null;
+    final promptTokens = estimateApiMessagesTokens(
+      apiMessages,
+      extraPromptTokens: toolsPayload == null
+          ? 0
+          : (jsonEncode(toolsPayload).length / contextCharsPerToken).ceil(),
+    );
+
     final body = <String, dynamic>{
       'model': modelId,
       'messages': apiMessages,
@@ -972,16 +1023,19 @@ class OllamaChatService implements ChatService {
       'options': {
         if (params.sendTemperature) 'temperature': params.temperature,
         if (params.sendTopP) 'top_p': params.topP,
-        'num_predict': params.maxTokens,
+        // `num_ctx` (contextLength) must fit the prompt plus the prediction
+        // budget; a `Max tokens` value at the window size breaks every call.
+        'num_predict': clampMaxOutputTokens(
+          requested: params.maxTokens,
+          contextLength: params.contextLength,
+          promptTokens: promptTokens,
+        ),
       },
     };
     _applyOllamaReasoningControl(body, params);
 
-    if (tools != null && tools.isNotEmpty) {
-      final toolsPayload = toolAdapter.buildToolDefinitionPayload(tools);
-      if (toolsPayload.containsKey('tools')) {
-        body['tools'] = toolsPayload['tools'];
-      }
+    if (toolsPayload != null && toolsPayload.containsKey('tools')) {
+      body['tools'] = toolsPayload['tools'];
     }
 
     final imageCount = apiMessages.fold<int>(0, (count, message) {
@@ -997,7 +1051,7 @@ class OllamaChatService implements ChatService {
     try {
       final response = await _dio.post<ResponseBody>(
         server.chatEndpoint,
-        data: body,
+        data: sanitizeJsonWire(body),
         options: Options(
           responseType: ResponseType.stream,
           // Ollama returns useful JSON error bodies for 4xx responses. Keep
@@ -1224,21 +1278,32 @@ class OpenRouterChatService implements ChatService {
     );
     _normalizeAssistantPrefill(apiMessages, continueGeneration);
 
+    final toolsPayload = tools != null && tools.isNotEmpty
+        ? toolAdapter.buildToolDefinitionPayload(tools)
+        : null;
+    final promptTokens = estimateApiMessagesTokens(
+      apiMessages,
+      extraPromptTokens: toolsPayload == null
+          ? 0
+          : (jsonEncode(toolsPayload).length / contextCharsPerToken).ceil(),
+    );
+
     final body = <String, dynamic>{
       'model': modelId,
       'messages': apiMessages,
       if (params.sendTemperature) 'temperature': params.temperature,
       if (params.sendTopP) 'top_p': params.topP,
-      'max_tokens': params.maxTokens,
+      'max_tokens': clampMaxOutputTokens(
+        requested: params.maxTokens,
+        contextLength: params.contextLength,
+        promptTokens: promptTokens,
+      ),
       'stream': true,
     };
     _applyOpenRouterReasoningControl(body, params);
 
-    if (tools != null && tools.isNotEmpty) {
-      final toolsPayload = toolAdapter.buildToolDefinitionPayload(tools);
-      if (toolsPayload.containsKey('tools')) {
-        body['tools'] = toolsPayload['tools'];
-      }
+    if (toolsPayload != null && toolsPayload.containsKey('tools')) {
+      body['tools'] = toolsPayload['tools'];
     }
 
     Log.debug(
@@ -1248,9 +1313,12 @@ class OpenRouterChatService implements ChatService {
     try {
       final response = await _dio.post<ResponseBody>(
         server.chatEndpoint,
-        data: body,
+        data: sanitizeJsonWire(body),
         options: Options(
           responseType: ResponseType.stream,
+          // Keep 4xx/5xx bodies readable: OpenRouter explains rejections in
+          // JSON, and Dio's throw path used to discard the stream.
+          validateStatus: (status) => status != null,
           headers: {
             'Content-Type': 'application/json',
             ...buildServerAuthHeaders(server),
@@ -1261,7 +1329,23 @@ class OpenRouterChatService implements ChatService {
         cancelToken: _cancelToken,
       );
 
-      final stream = response.data!.stream.cast<List<int>>().transform(
+      final responseBody = response.data!;
+      final statusCode = response.statusCode ?? 0;
+      if (statusCode < 200 || statusCode >= 300) {
+        final rawError = await responseBody.stream
+            .cast<List<int>>()
+            .transform(utf8.decoder)
+            .join();
+        final formatted = ChatErrorFormatter.formatBody(
+          rawError,
+          statusCode: statusCode,
+        );
+        Log.error('OpenRouter HTTP $statusCode: $formatted');
+        yield ChatResponse(type: ChatResponseType.error, content: formatted);
+        return;
+      }
+
+      final stream = responseBody.stream.cast<List<int>>().transform(
         utf8.decoder,
       );
       String buffer = '';
@@ -1541,6 +1625,30 @@ String _handleChatError(dynamic e) {
     }
   }
   return ChatApiError(message: e.toString()).encode();
+}
+
+/// Token estimate for LM Studio's native `input` (string transcript or typed
+/// text/image items). Images count as their server-side cap, not as base64.
+int _estimateNativeInputTokens(Object input) {
+  if (input is String) {
+    return (input.length / contextCharsPerToken).ceil();
+  }
+  if (input is List) {
+    var tokens = 0;
+    for (final item in input) {
+      if (item is! Map) continue;
+      if (item['type'] == 'image') {
+        tokens += imageTokensPerImage;
+        continue;
+      }
+      final content = item['content'];
+      if (content is String) {
+        tokens += (content.length / contextCharsPerToken).ceil();
+      }
+    }
+    return tokens;
+  }
+  return 0;
 }
 
 String _roleToString(MessageRole role) {

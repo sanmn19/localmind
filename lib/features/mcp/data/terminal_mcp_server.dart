@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:localmind/core/utils/utf16_safe.dart';
 
 import 'web/web_fetch_service.dart';
 
@@ -81,7 +82,9 @@ class ShellProcessRunner implements TerminalProcessRunner {
 String truncateTerminalOutput(String output, {int maxChars = terminalMaxChars}) {
   final text = output;
   if (text.length <= maxChars) return text;
-  return '${text.substring(0, maxChars)}\n[truncated]';
+  // Code-unit truncation can split a surrogate pair; an orphan half is not
+  // representable in JSON and strict servers reject the whole request.
+  return '${truncateUtf16(text, maxChars)}\n[truncated]';
 }
 
 /// Model-readable single-run formatting shared by the manager's dispatch.
@@ -258,6 +261,6 @@ class NetHttpTool {
 
   String _truncate(String text, int maxChars) {
     if (text.length <= maxChars) return text;
-    return '${text.substring(0, maxChars)}\n[truncated]';
+    return '${truncateUtf16(text, maxChars)}\n[truncated]';
   }
 }

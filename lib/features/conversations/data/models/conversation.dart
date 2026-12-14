@@ -63,6 +63,14 @@ class Conversation {
     this.specialKind,
   });
 
+  /// True when the per-chat output limit cannot fit inside the per-chat
+  /// input budget (prompt + max_tokens would exceed the window on every send).
+  bool get hasInvalidOutputLimit =>
+      maxTokens != null &&
+      contextLength != null &&
+      contextLength! > 0 &&
+      maxTokens! >= contextLength!;
+
   Conversation copyWith({
     String? id,
     String? title,
