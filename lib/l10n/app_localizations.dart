@@ -5151,6 +5151,12 @@ abstract class AppLocalizations {
   /// **'Documents'**
   String get attach_text_document;
 
+  /// Attach-sheet tile that opens the device camera to take a photo
+  ///
+  /// In en, this message translates to:
+  /// **'Camera'**
+  String get attach_shortcut_camera;
+
   /// No description provided for @attach_shortcut_images.
   ///
   /// In en, this message translates to:

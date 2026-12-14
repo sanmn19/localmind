@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:image_picker/image_picker.dart' show ImageSource;
 import 'package:localmind/features/chat/views/components/token_usage_indicator.dart';
 
 import '../../../../core/models/enums.dart';
@@ -279,6 +280,44 @@ class ChatInputBarState extends ConsumerState<ChatInputBar>
     }
   }
 
+  /// Opens the camera and attaches the shot as a normal image attachment
+  /// (same compression/prepare path as a gallery pick).
+  Future<void> _takePhoto() async {
+    try {
+      final photo = await SafeFilePicker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 85,
+        context: context,
+      );
+      if (photo == null) return;
+
+      final settings = ref.read(settingsProvider);
+      final prepared = await ImageUploadUtils.prepareImageFile(
+        File(photo.path),
+        enabled: settings.imageCompressionEnabled,
+        level: settings.imageCompressionLevel,
+      );
+
+      if (!mounted) return;
+      setState(() => _attachedFiles.add(prepared));
+      widget.onAttach?.call(_attachedFiles);
+    } catch (e) {
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            SafeFilePicker.getErrorMessage(
+              e,
+              l10n,
+              fallbackMessage: l10n.image_pick_failed(e.toString()),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _pickDocuments() async {
     try {
       final result = await SafeFilePicker.pickFiles(
@@ -336,6 +375,8 @@ class ChatInputBarState extends ConsumerState<ChatInputBar>
     );
     if (!mounted || result == null) return;
     switch (result) {
+      case AttachAction.camera:
+        await _takePhoto();
       case AttachAction.documents:
         await _pickDocuments();
       case AttachAction.images:
