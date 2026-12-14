@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'attachment_helpers.dart';
+
 enum ImageCompressionLevel { low, medium, high }
 
 class _CompressionConfig {
@@ -74,8 +76,13 @@ class ImageUploadUtils {
     final original = source.path.split(Platform.pathSeparator).last;
     final dot = original.lastIndexOf('.');
     final base = dot > 0 ? original.substring(0, dot) : original;
+    // Name the copy after the format the BYTES are: the unchanged original is
+    // written back whenever compression is off (or the image already fits), so
+    // a JPEG must not land under a `.png` name — the request would declare the
+    // wrong MIME and vision servers reject it.
+    final extension = AttachmentHelpers.imageExtensionForBytes(bytes);
     final outPath =
-        '${source.parent.path}${Platform.pathSeparator}upload_${DateTime.now().millisecondsSinceEpoch}_$base.png';
+        '${source.parent.path}${Platform.pathSeparator}upload_${DateTime.now().millisecondsSinceEpoch}_$base.$extension';
     final out = File(outPath);
     await out.writeAsBytes(bytes);
     return out;

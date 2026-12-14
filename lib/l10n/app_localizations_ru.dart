@@ -2785,6 +2785,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get attach_text_document => 'Прикрепить текстовый документ';
 
   @override
+  String get attach_shortcut_camera => 'Camera';
+
+  @override
   String get attach_shortcut_images => 'Фото';
 
   @override
