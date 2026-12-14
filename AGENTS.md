@@ -17,6 +17,7 @@ Use FVM so development matches `.fvmrc` (Flutter 3.44.2):
 - `fvm flutter test [path]` runs all tests or a focused file.
 - `fvm flutter gen-l10n` regenerates localization output.
 - `fvm dart run build_runner build --delete-conflicting-outputs` refreshes ObjectBox output after entity changes.
+- Bump `version:` in `pubspec.yaml` above the newest entry in `docs/build-info.md` before any APK/AAB build handed to the user; `assembleRelease` appends the successful build there automatically.
 
 Verify UI and flow changes on the local Android emulator first, using
 `.agents/skills/android-emulator-testing/SKILL.md` (AVD `localmind-test`): build,
