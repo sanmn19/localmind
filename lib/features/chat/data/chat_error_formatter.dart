@@ -205,10 +205,18 @@ class ChatErrorFormatter {
   static String _humanize(String message) {
     final lower = message.toLowerCase();
 
+    // "prompt of N tokens plus an output limit of M tokens exceeds this
+    // server's context ..." — the output budget, not the chat length.
+    if (lower.contains('output limit') ||
+        lower.contains('max_tokens') ||
+        (lower.contains('exceed') && lower.contains('completion'))) {
+      return 'The output token limit (Max tokens) is larger than the model\'s '
+          'context window. Lower `Max tokens` in the chat settings.';
+    }
     if (lower.contains('exceed') &&
         (lower.contains('context') || lower.contains('n_ctx'))) {
       return 'The conversation is longer than the model\'s context window. '
-          'Increase `num_ctx` for the model or start a new chat.';
+          'Start a new chat or remove large attachments.';
     }
     if (lower.contains('model') && lower.contains('not found')) {
       return 'The selected model is not loaded on the server. Pull or load it '

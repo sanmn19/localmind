@@ -203,6 +203,28 @@ void main() {
       },
     );
 
+    test('reads vLLM max_model_len as the context length', () async {
+      final mockData = {
+        "object": "list",
+        "data": [
+          {
+            "id": "DeepSeek-V4.1-Flash",
+            "object": "model",
+            "root": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "max_model_len": 1048576,
+          },
+        ],
+      };
+
+      final dio = Dio()..interceptors.add(TestInterceptor(mockData));
+      final service = ServerApiService(dio);
+
+      final models = await service.fetchModels(testServer);
+
+      expect(models, hasLength(1));
+      expect(models.single.contextLength, 1048576);
+    });
+
     test('parses model capabilities from LM Studio models array', () async {
       final mockData = {
         "models": [

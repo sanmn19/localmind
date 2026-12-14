@@ -23,6 +23,7 @@ import '../components/model_search_field.dart';
 import '../components/model_sort_control.dart';
 import '../components/no_server_state.dart';
 import '../components/thinking_indicator.dart';
+import '../data/model_context_defaults.dart';
 import '../providers/model_picker_providers.dart';
 
 class ModelPickerSheet extends ConsumerStatefulWidget {
@@ -314,7 +315,14 @@ class _ModelPickerHeader extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final settings = ref.watch(settingsProvider);
     final activeConv = ref.watch(conv.activeConversationProvider);
-    final contextLength = activeConv?.contextLength ?? settings.contextLength;
+    // Mirror the request budget the chat will actually use: the model's
+    // advertised window when the user hasn't pinned one on the conversation.
+    final contextLength =
+        activeConv?.contextLength ??
+        resolveDefaultContextLength(
+          model: ref.watch(selectedModelProvider),
+          settingsDefault: settings.contextLength,
+        );
     final muted = isDark ? AppColors.darkMutedText : AppColors.lightMutedText;
 
     final status = [

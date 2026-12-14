@@ -1,5 +1,6 @@
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as parser;
+import 'package:localmind/core/utils/utf16_safe.dart';
 
 const _blockTags = {
   'p',
@@ -71,7 +72,8 @@ String htmlToReadableText(String html, {int maxChars = 6000}) {
       .replaceAll(RegExp(r'\n{3,}'), '\n\n')
       .trim();
   if (text.length <= maxChars) return text;
-  return '${text.substring(0, maxChars)}\n\n[truncated after $maxChars characters]';
+  // Keep surrogate pairs whole: a lone half cannot be encoded on a JSON wire.
+  return '${truncateUtf16(text, maxChars)}\n\n[truncated after $maxChars characters]';
 }
 
 String? extractHtmlTitle(String html) {

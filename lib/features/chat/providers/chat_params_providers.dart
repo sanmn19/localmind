@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:localmind/core/providers/app_providers.dart';
 import 'package:localmind/features/conversations/providers/conversation_providers.dart'
@@ -5,6 +7,7 @@ import 'package:localmind/features/conversations/providers/conversation_provider
 import 'package:localmind/features/personas/providers/personas_providers.dart';
 import 'package:localmind/features/personas/utils/persona_prompt_utils.dart';
 import '../data/models/chat_parameters.dart';
+import '../../models/data/model_context_defaults.dart';
 import 'chat_reasoning_providers.dart';
 import 'model_selection_providers.dart';
 
@@ -23,7 +26,13 @@ final chatParamsProvider = Provider<ChatParameters>((ref) {
   double temperature = settings.temperature;
   double topP = settings.topP;
   int maxTokens = settings.maxTokens;
-  int contextLength = settings.contextLength;
+  // A chat with no pinned budget follows the window the model advertises from
+  // the server's model list (vLLM's `max_model_len`, OpenRouter's
+  // `context_length`), falling back to the global settings default.
+  int contextLength = resolveDefaultContextLength(
+    model: selectedModel,
+    settingsDefault: settings.contextLength,
+  );
 
   if (activeConv?.temperature != null) {
     temperature = activeConv!.temperature!;
@@ -69,6 +78,15 @@ final chatParamsProvider = Provider<ChatParameters>((ref) {
   final defaultSystemPrompt = settings.defaultSystemPrompt.trim();
   if (systemPrompt == null && defaultSystemPrompt.isNotEmpty) {
     systemPrompt = defaultSystemPrompt;
+  }
+
+  // An output limit at (or near) the input budget can never be satisfied:
+  // prompt + max_tokens exceeds the window before a single message is read.
+  // Older chats may carry such a value in their per-chat params, so cap it
+  // here for every consumer (send, retry, background, title generation).
+  if (contextLength > 0) {
+    final ceiling = math.max(256, contextLength - 1024);
+    if (maxTokens > ceiling) maxTokens = ceiling;
   }
 
   return ChatParameters(
