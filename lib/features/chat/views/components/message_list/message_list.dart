@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,6 +34,7 @@ class MessageList extends StatelessWidget {
     this.onGenerateResponse,
     this.hasSmartReplies = false,
     this.bottomInset = 0,
+    this.conversationId,
   });
 
   final ScrollController scrollController;
@@ -52,6 +55,11 @@ class MessageList extends StatelessWidget {
   final VoidCallback? onGenerateResponse;
   final bool hasSmartReplies;
   final double bottomInset;
+
+  /// The chat being shown. A change of id marks "opened from history" and
+  /// scrolls the list to the newest message once; a new message in the SAME
+  /// chat never re-triggers it.
+  final String? conversationId;
 
   @override
   Widget build(BuildContext context) {
@@ -74,6 +82,7 @@ class MessageList extends StatelessWidget {
       onGenerateResponse: onGenerateResponse,
       hasSmartReplies: hasSmartReplies,
       bottomInset: bottomInset,
+      conversationId: conversationId,
     );
   }
 }
@@ -98,6 +107,7 @@ class _MessageListConsumer extends ConsumerStatefulWidget {
     this.onGenerateResponse,
     this.hasSmartReplies = false,
     this.bottomInset = 0,
+    this.conversationId,
   });
 
   final ScrollController scrollController;
@@ -119,6 +129,9 @@ class _MessageListConsumer extends ConsumerStatefulWidget {
   final bool hasSmartReplies;
   final double bottomInset;
 
+  /// See [MessageList.conversationId].
+  final String? conversationId;
+
   @override
   ConsumerState<_MessageListConsumer> createState() =>
       _MessageListConsumerState();
@@ -128,11 +141,65 @@ class _MessageListConsumerState extends ConsumerState<_MessageListConsumer> {
   final _messageKeys = <String, GlobalKey>{};
   bool _checkedInitialScrollTarget = false;
 
+  /// Chat whose first open already jumped to the newest message.
+  String? _scrolledConversationId;
+
+  /// True for a short window after opening a chat: late layout (images,
+  /// markdown, fonts) changes the list extent, so every metrics change
+  /// re-anchors to the newest message until the window closes.
+  bool _initialBottomPending = false;
+  Timer? _initialBottomTimer;
+
+  static const _initialBottomWindow = Duration(seconds: 2);
+
+  @override
+  void dispose() {
+    _initialBottomTimer?.cancel();
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(covariant _MessageListConsumer oldWidget) {
     super.didUpdateWidget(oldWidget);
     final activeIds = widget.messages.map((m) => m.id).toSet();
     _messageKeys.removeWhere((id, _) => !activeIds.contains(id));
+  }
+
+  /// Starts the "open at the newest message" pass for a chat.
+  ///
+  /// A lazy ListView under-reports `maxScrollExtent` until items are laid
+  /// out, and images/markdown change the extent after that. The jump is
+  /// repeated for a few frames AND re-applied on every content-metrics change
+  /// for [_initialBottomWindow]; a user drag cancels it immediately.
+  void _scrollToBottomOnOpen() {
+    _initialBottomPending = true;
+    _initialBottomTimer?.cancel();
+    _initialBottomTimer = Timer(_initialBottomWindow, () {
+      _initialBottomPending = false;
+    });
+    _scheduleBottomJump(attempts: 4);
+  }
+
+  void _scheduleBottomJump({int attempts = 4}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_initialBottomPending) return;
+      _jumpToBottomIfPossible();
+      if (attempts > 1) _scheduleBottomJump(attempts: attempts - 1);
+    });
+  }
+
+  void _jumpToBottomIfPossible() {
+    final controller = widget.scrollController;
+    if (!controller.hasClients) return;
+    final position = controller.position;
+    if (position.pixels < position.maxScrollExtent - 0.5) {
+      position.jumpTo(position.maxScrollExtent);
+    }
+  }
+
+  void _cancelInitialBottom() {
+    _initialBottomPending = false;
+    _initialBottomTimer?.cancel();
   }
 
   void _scrollToMessage(String messageId) {
@@ -168,31 +235,59 @@ class _MessageListConsumerState extends ConsumerState<_MessageListConsumer> {
       }
     }
 
+    // Opening a chat from history lands on the newest message. The trigger is
+    // the conversation id, so sending another message in the open chat never
+    // moves the list (the reader keeps their position).
+    final conversationId = widget.conversationId;
+    if (conversationId != null &&
+        conversationId != _scrolledConversationId &&
+        widget.messages.isNotEmpty) {
+      _scrolledConversationId = conversationId;
+      // A deep link (search result / saved message) targets one row; do not
+      // fight it by jumping to the end.
+      if (ref.read(scrollToMessageIdProvider) == null) {
+        _scrollToBottomOnOpen();
+      }
+    }
+
     final streamingMessage = ref.watch(
       chatProvider.select((s) => s.streamingMessage),
     );
 
-    return _MessageList(
-      scrollController: widget.scrollController,
-      messages: widget.messages,
-      allMessages: widget.allMessages,
-      streamingMessage: streamingMessage,
-      isStreaming: widget.isStreaming,
-      messageKeys: _messageKeys,
-      onRetry: widget.onRetry,
-      onDelete: widget.onDelete,
-      onEdit: widget.onEdit,
-      onEditAssistant: widget.onEditAssistant,
-      onBranch: widget.onBranch,
-      onContinue: widget.onContinue,
-      onCycleVariant: widget.onCycleVariant,
-      onModelPicker: widget.onModelPicker,
-      onModelLongPress: widget.onModelLongPress,
-      onSave: widget.onSave,
-      onShare: widget.onShare,
-      onGenerateResponse: widget.onGenerateResponse,
-      hasSmartReplies: widget.hasSmartReplies,
-      bottomInset: widget.bottomInset,
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (notification) {
+        // The reader grabbed the list: stop re-anchoring immediately.
+        if (notification.dragDetails != null) _cancelInitialBottom();
+        return false;
+      },
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (_) {
+          if (_initialBottomPending) _jumpToBottomIfPossible();
+          return false;
+        },
+        child: _MessageList(
+          scrollController: widget.scrollController,
+          messages: widget.messages,
+          allMessages: widget.allMessages,
+          streamingMessage: streamingMessage,
+          isStreaming: widget.isStreaming,
+          messageKeys: _messageKeys,
+          onRetry: widget.onRetry,
+          onDelete: widget.onDelete,
+          onEdit: widget.onEdit,
+          onEditAssistant: widget.onEditAssistant,
+          onBranch: widget.onBranch,
+          onContinue: widget.onContinue,
+          onCycleVariant: widget.onCycleVariant,
+          onModelPicker: widget.onModelPicker,
+          onModelLongPress: widget.onModelLongPress,
+          onSave: widget.onSave,
+          onShare: widget.onShare,
+          onGenerateResponse: widget.onGenerateResponse,
+          hasSmartReplies: widget.hasSmartReplies,
+          bottomInset: widget.bottomInset,
+        ),
+      ),
     );
   }
 }

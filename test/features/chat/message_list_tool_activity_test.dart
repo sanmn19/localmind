@@ -45,6 +45,8 @@ const _chainTailContent = 'The final answer of the chain.';
 Widget _listHarness({
   required List<Message> messages,
   required List<Message> allMessages,
+  String? conversationId,
+  ScrollController? controller,
 }) {
   return ProviderScope(
     overrides: [
@@ -56,7 +58,8 @@ Widget _listHarness({
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: MessageList(
-          scrollController: ScrollController(),
+          scrollController: controller ?? ScrollController(),
+          conversationId: conversationId,
           messages: messages,
           allMessages: allMessages,
           isStreaming: false,
@@ -74,7 +77,120 @@ Widget _listHarness({
   );
 }
 
+List<Message> _longChat() => [
+  for (var i = 0; i < 24; i++) ...[
+    _message('u$i', MessageRole.user, threadOrder: i, content: 'Question $i'),
+    _message(
+      'a$i',
+      MessageRole.assistant,
+      threadOrder: i,
+      content: 'Answer $i that is long enough to take real vertical space.',
+    ),
+  ],
+];
+
 void main() {
+  testWidgets('opening a chat from history scrolls to the newest message', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final messages = _longChat();
+
+    await tester.pumpWidget(
+      _listHarness(
+        messages: messages,
+        allMessages: messages,
+        conversationId: 'c',
+        controller: controller,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(controller.offset, greaterThan(0));
+    expect(controller.offset, closeTo(controller.position.maxScrollExtent, 1));
+  });
+
+  testWidgets('a new message in the same chat keeps the reader position', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final messages = _longChat();
+
+    await tester.pumpWidget(
+      _listHarness(
+        messages: messages,
+        allMessages: messages,
+        conversationId: 'c',
+        controller: controller,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.offset, greaterThan(0));
+
+    // Past the open window, the reader scrolls up and sends another message.
+    await tester.pump(const Duration(seconds: 3));
+    controller.jumpTo(0);
+    await tester.pump();
+    final extended = [
+      ...messages,
+      _message('u-new', MessageRole.user, threadOrder: 99, content: 'New one'),
+      _message(
+        'a-new',
+        MessageRole.assistant,
+        threadOrder: 99,
+        content: 'New reply',
+      ),
+    ];
+    await tester.pumpWidget(
+      _listHarness(
+        messages: extended,
+        allMessages: extended,
+        conversationId: 'c',
+        controller: controller,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(controller.offset, 0);
+  });
+
+  testWidgets('late content growth while opening re-anchors to the bottom', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final messages = _longChat();
+
+    await tester.pumpWidget(
+      _listHarness(
+        messages: messages,
+        allMessages: messages,
+        conversationId: 'c',
+        controller: controller,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.offset, greaterThan(0));
+
+    // Still inside the open window (e.g. an image finishing layout): the
+    // list grows and must stay pinned to the newest message.
+    await tester.pump(const Duration(milliseconds: 100));
+    final grown = [...messages, ..._longChat()];
+    await tester.pumpWidget(
+      _listHarness(
+        messages: grown,
+        allMessages: grown,
+        conversationId: 'c',
+        controller: controller,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(controller.offset, closeTo(controller.position.maxScrollExtent, 1));
+  });
+
   testWidgets('tool rows resolved into a chain block are not rendered', (
     tester,
   ) async {
