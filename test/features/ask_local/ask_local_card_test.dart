@@ -243,7 +243,11 @@ AskLocalCardDelivery _bootstrapDelivery() => AskLocalCardDelivery(
     );
 
 AskLocalCardBootstrapPayload _bootstrapPayload() {
-  final settings = AppSettings().copyWith(defaultSystemPrompt: 'persona');
+  final settings = AppSettings().copyWith(
+    defaultSystemPrompt: 'persona',
+    // The in-card approval chip only runs with the global auto-approve off.
+    autoApproveAllTools: false,
+  );
   return bootstrapFromMap(<String, Object?>{
     'requestId': 'req-1',
     'storeDir': '/docs/localmind_objectbox',

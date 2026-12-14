@@ -1374,6 +1374,9 @@ final _mainConversation = Conversation(
   title: 'Main chat',
   createdAt: DateTime.utc(2026, 10, 8, 10),
   updatedAt: DateTime.utc(2026, 10, 8, 10),
+  // Explicit choice: these fixtures assert the tool-less fork path. A chat
+  // with no stored choice follows the app default (now enabled).
+  mcpEnabled: false,
 );
 
 List<Message> _defaultMainTimeline() {
@@ -1582,6 +1585,9 @@ class _TestSettingsNotifier extends SettingsNotifier {
     resumeLastChat: false,
     autoGenerateTitle: false,
     showSystemMessages: true,
+    // These cases drive the in-panel approval chip, which only exists with
+    // the global auto-approve toggle off.
+    autoApproveAllTools: false,
   );
 }
 

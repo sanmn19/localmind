@@ -246,6 +246,7 @@ class ForkChatNotifier extends Notifier<ForkChatState> {
           skillsEnabled: settings.skillsEnabled,
           backgroundTasksEnabled: settings.backgroundTasksEnabled,
           notificationToolsEnabled: settings.notificationToolsEnabled,
+          allowAllTools: settings.autoApproveAllTools,
           registry: registry,
           whitelist: TerminalWhitelist(settings.toolWhitelist),
         );

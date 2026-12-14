@@ -119,6 +119,14 @@ class McpToolsScreen extends ConsumerWidget {
                           .setNewChatMcpEnabled(value),
                     ),
                     _McpToggleSetting(
+                      label: l10n.auto_approve_all_tools,
+                      description: l10n.auto_approve_all_tools_desc,
+                      value: settings.autoApproveAllTools,
+                      onChanged: (value) => ref
+                          .read(settingsProvider.notifier)
+                          .setAutoApproveAllTools(value),
+                    ),
+                    _McpToggleSetting(
                       label: l10n.calendar_access,
                       description: l10n.calendar_access_desc,
                       value: settings.calendarToolsEnabled,

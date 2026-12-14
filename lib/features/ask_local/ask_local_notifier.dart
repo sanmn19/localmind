@@ -700,6 +700,7 @@ class AskLocalCardNotifier extends Notifier<AskLocalCardState> {
         skillsEnabled: settings.skillsEnabled,
         backgroundTasksEnabled: settings.backgroundTasksEnabled,
         notificationToolsEnabled: settings.notificationToolsEnabled,
+        allowAllTools: settings.autoApproveAllTools,
         registry: cardRegistry,
         whitelist: TerminalWhitelist(settings.toolWhitelist),
       );

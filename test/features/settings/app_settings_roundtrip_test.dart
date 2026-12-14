@@ -133,6 +133,27 @@ void main() {
     expect(AppSettings.fromMap(off.toMap()).skillsEnabled, isFalse);
   });
 
+  test('MCP defaults to enabled, including for new chats', () {
+    expect(AppSettings().mcpEnabled, isTrue);
+    expect(AppSettings().newChatMcpEnabled, isTrue);
+    expect(AppSettings.fromMap({'themeMode': 2}).mcpEnabled, isTrue);
+    expect(AppSettings.fromMap({'themeMode': 2}).newChatMcpEnabled, isTrue);
+    final off = AppSettings().copyWith(
+      mcpEnabled: false,
+      newChatMcpEnabled: false,
+    );
+    final restored = AppSettings.fromMap(off.toMap());
+    expect(restored.mcpEnabled, isFalse);
+    expect(restored.newChatMcpEnabled, isFalse);
+  });
+
+  test('autoApproveAllTools defaults to true and survives the round-trip', () {
+    expect(AppSettings().autoApproveAllTools, isTrue);
+    expect(AppSettings.fromMap({'themeMode': 2}).autoApproveAllTools, isTrue);
+    final off = AppSettings().copyWith(autoApproveAllTools: false);
+    expect(AppSettings.fromMap(off.toMap()).autoApproveAllTools, isFalse);
+  });
+
   test(
     'backgroundTasksEnabled defaults to false and survives the round-trip',
     () {
