@@ -205,17 +205,6 @@ final autoSelectFirstLoadedModelProvider = FutureProvider<void>((ref) async {
   final hasDefaultForServer =
       defaultModelId != null && defaultModelServerId == activeServer.id;
 
-  // Cloud providers have no "loaded" notion, so without a configured
-  // default there's nothing to auto-select for them (avoids an extra model
-  // list fetch for users who never set one).
-  if (!hasDefaultForServer &&
-      !activeServer.isOnDevice &&
-      (activeServer.type == ServerType.openRouter ||
-          activeServer.type == ServerType.requesty ||
-          activeServer.type == ServerType.openAICompatible)) {
-    return;
-  }
-
   try {
     final Set<String> loadedModels;
     if (activeServer.isOnDevice) {
@@ -266,6 +255,23 @@ final autoSelectFirstLoadedModelProvider = FutureProvider<void>((ref) async {
           return;
         }
       }
+    }
+
+    // A provider that exposes exactly one model has an obvious default:
+    // select it so the chat works without visiting the model picker. An
+    // explicit selection returned earlier, so this only fills the gap.
+    if (!hasDefaultForServer &&
+        !activeServer.isOnDevice &&
+        typedModels.length == 1) {
+      final onlyModel = typedModels.single;
+      if (activeServer.type == ServerType.lmStudio &&
+          !isModelKeyLoaded(loadedModels, onlyModel.id)) {
+        await _loadDefaultModel(ref, activeServer, onlyModel);
+        if (!ref.mounted) return;
+      }
+      if (!ref.mounted) return;
+      ref.read(selectedModelProvider.notifier).setModel(onlyModel);
+      return;
     }
 
     // Cloud providers fall back to no selection when the configured default
