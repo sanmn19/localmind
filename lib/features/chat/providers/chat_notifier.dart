@@ -652,7 +652,13 @@ class ChatNotifier extends Notifier<ChatState> {
 
       ref
           .read(chatMcpConfigProvider.notifier)
-          .setEnabled(conversation.mcpEnabled ?? false);
+          // A chat with no explicit choice follows the app default now that
+          // MCP ships enabled.
+          .setEnabled(
+            conversation.mcpEnabled ??
+                (ref.read(settingsProvider).mcpEnabled &&
+                    ref.read(settingsProvider).newChatMcpEnabled),
+          );
     } catch (e, stackTrace) {
       Log.fatal(error: e, stackTrace: stackTrace);
       if (ref.mounted) {
@@ -2963,6 +2969,7 @@ class ChatNotifier extends Notifier<ChatState> {
               skillsEnabled: settings.skillsEnabled,
               backgroundTasksEnabled: settings.backgroundTasksEnabled,
               notificationToolsEnabled: settings.notificationToolsEnabled,
+              allowAllTools: settings.autoApproveAllTools,
               registry: registry,
               whitelist: TerminalWhitelist(settings.toolWhitelist),
             )) {

@@ -2699,6 +2699,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attach_text_document => '附加文本文件';
 
   @override
+  String get attach_shortcut_camera => 'Camera';
+
+  @override
   String get attach_shortcut_images => '照片';
 
   @override

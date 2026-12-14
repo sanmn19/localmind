@@ -108,9 +108,14 @@ Future<bool> shouldAutoApproveTool(
   bool memoriesEnabled = false,
   bool backgroundTasksEnabled = false,
   bool notificationToolsEnabled = false,
+  bool allowAllTools = false,
   required ToolRegistry registry,
   required TerminalWhitelist? whitelist,
 }) async {
+  // Settings → Tools "auto-approve all tools" (default on): the user asked for
+  // tool rounds to run end to end, so no call parks on the approval card.
+  if (allowAllTools) return true;
+
   if (toolName == 'calc.add' || toolName == 'calc.multiply') return true;
 
   if (await registry.isLocalTool(toolName, {webMcpServerUrl})) {

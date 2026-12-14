@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import '../../servers/data/models/server.dart';
 import 'models/message.dart';
@@ -1746,11 +1745,12 @@ Future<Map<String, dynamic>> _buildOpenAiApiMessage(
       });
 
       if (base64Image != null) {
-        // Compression re-encodes resized images to PNG; detect that so the
-        // data URL advertises the bytes actually being sent.
-        final mimeType = _looksLikePng(fileBytes)
-            ? 'image/png'
-            : AttachmentHelpers.mimeTypeForImage(path);
+        // Declare the type the BYTES are, not the file name: picked photos are
+        // stored under an `upload_*.png` name while still being JPEG, and
+        // vision servers reject the mismatched data URL.
+        final mimeType =
+            AttachmentHelpers.imageMimeTypeForBytes(fileBytes) ??
+            AttachmentHelpers.mimeTypeForImage(path);
         imageParts.add({
           'type': 'image_url',
           'image_url': {'url': 'data:$mimeType;base64,$base64Image'},
@@ -1788,14 +1788,6 @@ Future<Map<String, dynamic>> _buildOpenAiApiMessage(
     }).toList();
   }
   return map;
-}
-
-bool _looksLikePng(Uint8List bytes) {
-  return bytes.length >= 4 &&
-      bytes[0] == 0x89 &&
-      bytes[1] == 0x50 &&
-      bytes[2] == 0x4e &&
-      bytes[3] == 0x47;
 }
 
 /// Returns the streaming-parsing adapter for a server type.

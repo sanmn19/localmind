@@ -124,6 +124,12 @@ class AppSettings {
   /// default — nothing auto-runs until the user opt-ins.
   final List<String> toolWhitelist;
 
+  /// Skips the per-call approval card for every tool, including the families
+  /// that are otherwise always gated (`terminal.run`, `mail.send`,
+  /// `skills.add`, `memories.remember`, `bg.spawn`). Defaults to TRUE: tool
+  /// rounds otherwise stop on every call. Set false to review each call.
+  final bool autoApproveAllTools;
+
   /// Whether the named markdown skills feature injects its context section
   /// into every chat's system prompt. Default ON — the injection is the
   /// feature.
@@ -205,8 +211,11 @@ class AppSettings {
     this.defaultModelServerId,
     this.hasCompletedOnboarding = false,
     this.hasAskedForNotifications = false,
-    this.mcpEnabled = false,
-    this.newChatMcpEnabled = false,
+    // MCP (and its tool families) is a first-class part of the app: the
+    // master switch and the per-new-chat default ship ON. Individual tool
+    // families keep their own toggles.
+    this.mcpEnabled = true,
+    this.newChatMcpEnabled = true,
     this.codeThemeDark = SyntaxThemeName.dark,
     this.codeThemeLight = SyntaxThemeName.light,
     this.preferredBackend = PreferredBackend.cpu,
@@ -241,6 +250,7 @@ class AppSettings {
     this.deviceToolsEnabled = false,
     this.shareTargetEnabled = true,
     this.toolWhitelist = const [],
+    this.autoApproveAllTools = true,
     this.skillsEnabled = true,
     this.memoriesEnabled = true,
     this.autoMemoryEnabled = false,
@@ -316,6 +326,7 @@ class AppSettings {
     bool? deviceToolsEnabled,
     bool? shareTargetEnabled,
     List<String>? toolWhitelist,
+    bool? autoApproveAllTools,
     bool? skillsEnabled,
     bool? memoriesEnabled,
     bool? autoMemoryEnabled,
@@ -417,6 +428,7 @@ class AppSettings {
       deviceToolsEnabled: deviceToolsEnabled ?? this.deviceToolsEnabled,
       shareTargetEnabled: shareTargetEnabled ?? this.shareTargetEnabled,
       toolWhitelist: toolWhitelist ?? this.toolWhitelist,
+      autoApproveAllTools: autoApproveAllTools ?? this.autoApproveAllTools,
       skillsEnabled: skillsEnabled ?? this.skillsEnabled,
       memoriesEnabled: memoriesEnabled ?? this.memoriesEnabled,
       autoMemoryEnabled: autoMemoryEnabled ?? this.autoMemoryEnabled,
@@ -506,6 +518,7 @@ class AppSettings {
       'deviceToolsEnabled': deviceToolsEnabled,
       'shareTargetEnabled': shareTargetEnabled,
       'toolWhitelist': toolWhitelist,
+      'autoApproveAllTools': autoApproveAllTools,
       'skillsEnabled': skillsEnabled,
       'memoriesEnabled': memoriesEnabled,
       'autoMemoryEnabled': autoMemoryEnabled,
@@ -549,8 +562,8 @@ class AppSettings {
       defaultModelServerId: map['defaultModelServerId'] as String?,
       hasCompletedOnboarding: map['hasCompletedOnboarding'] ?? false,
       hasAskedForNotifications: map['hasAskedForNotifications'] ?? false,
-      mcpEnabled: map['mcpEnabled'] ?? false,
-      newChatMcpEnabled: map['newChatMcpEnabled'] ?? false,
+      mcpEnabled: map['mcpEnabled'] ?? true,
+      newChatMcpEnabled: map['newChatMcpEnabled'] ?? true,
       codeThemeDark: SyntaxThemeName.values[map['codeThemeDark'] ?? 0],
       codeThemeLight: SyntaxThemeName.values[map['codeThemeLight'] ?? 1],
       preferredBackend: _parsePreferredBackend(map['preferredBackend']),
@@ -588,6 +601,7 @@ class AppSettings {
       shareTargetEnabled: map['shareTargetEnabled'] ?? true,
       toolWhitelist:
           (map['toolWhitelist'] as List?)?.cast<String>() ?? const [],
+      autoApproveAllTools: map['autoApproveAllTools'] ?? true,
       skillsEnabled: map['skillsEnabled'] ?? true,
       memoriesEnabled: map['memoriesEnabled'] ?? true,
       autoMemoryEnabled: map['autoMemoryEnabled'] ?? false,

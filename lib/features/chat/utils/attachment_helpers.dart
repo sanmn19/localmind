@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:pdfrx/pdfrx.dart';
 
@@ -50,6 +51,86 @@ class AttachmentHelpers {
       'gif' => 'image/gif',
       _ => 'image/jpeg',
     };
+  }
+
+  /// The image MIME type the BYTES are, sniffed from their magic numbers.
+  ///
+  /// The attach flow writes every picked photo to an `upload_*.png` file even
+  /// when compression is off, so the bytes stay JPEG. Vision servers decode by
+  /// the declared type and answer `400 invalid PNG: Invalid PNG signature` on
+  /// that mismatch, so the wire must trust the bytes over the file name.
+  static String? imageMimeTypeForBytes(Uint8List bytes) {
+    if (_startsWith(bytes, const [
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+    ])) {
+      return 'image/png';
+    }
+    if (_startsWith(bytes, const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+    if (_startsWith(bytes, const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+    if (_startsWith(bytes, const [0x42, 0x4D])) return 'image/bmp';
+    // RIFF....WEBP
+    if (bytes.length >= 12 &&
+        _startsWith(bytes, const [0x52, 0x49, 0x46, 0x46]) &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    // ISO-BMFF box: ....ftyp<brand> — HEIC/HEIF brands.
+    if (bytes.length >= 12 &&
+        bytes[4] == 0x66 && // f
+        bytes[5] == 0x74 && // t
+        bytes[6] == 0x79 && // y
+        bytes[7] == 0x70) {
+      final brand = String.fromCharCodes(bytes.sublist(8, 12));
+      if (const {
+        'heic',
+        'heix',
+        'hevc',
+        'hevx',
+        'heim',
+        'heis',
+        'hevm',
+        'hevs',
+        'mif1',
+        'msf1',
+      }.contains(brand)) {
+        return 'image/heic';
+      }
+    }
+    return null;
+  }
+
+  /// The file extension that matches [bytes] (`.jpg` when unknown).
+  static String imageExtensionForBytes(
+    Uint8List bytes, {
+    String fallback = 'jpg',
+  }) {
+    return switch (imageMimeTypeForBytes(bytes)) {
+      'image/png' => 'png',
+      'image/jpeg' => 'jpg',
+      'image/webp' => 'webp',
+      'image/gif' => 'gif',
+      'image/bmp' => 'bmp',
+      'image/heic' => 'heic',
+      _ => fallback,
+    };
+  }
+
+  static bool _startsWith(Uint8List bytes, List<int> prefix) {
+    if (bytes.length < prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (bytes[i] != prefix[i]) return false;
+    }
+    return true;
   }
 
   static Future<String?> readTextFile(String path) async {

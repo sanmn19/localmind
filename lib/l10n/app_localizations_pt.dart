@@ -2793,6 +2793,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String get attach_text_document => 'Documentos';
 
   @override
+  String get attach_shortcut_camera => 'Camera';
+
+  @override
   String get attach_shortcut_images => 'Fotos';
 
   @override

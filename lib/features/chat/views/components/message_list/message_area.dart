@@ -137,6 +137,7 @@ class MessageArea extends ConsumerWidget {
 
     return MessageList(
       scrollController: scrollController,
+      conversationId: activeConversation?.id,
       messages: messages,
       allMessages: ref.watch(chatProvider.select((s) => s.allMessages)),
       isStreaming: isStreaming,

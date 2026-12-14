@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
+import 'package:localmind/core/providers/app_providers.dart';
 import 'package:localmind/core/providers/storage_providers.dart';
 import 'package:localmind/features/chat/data/chat_service.dart'
     hide ToolCallData;
@@ -22,6 +23,7 @@ import 'package:localmind/features/chat/providers/fork_panel_overlay.dart';
 import 'package:localmind/features/chat/providers/tooling_providers.dart';
 import 'package:localmind/features/chat/views/components/chat_bubble/assistant_bubble.dart';
 import 'package:localmind/features/servers/data/models/server.dart';
+import 'package:localmind/features/settings/data/models/app_settings.dart';
 import 'package:localmind/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -31,6 +33,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 // bridge (UX 6a) folds it away without deleting fork data. The band/chip +
 // overlay-entry fan-out is Task 4's assistant_bubble wiring, so the panel
 // is exercised through the real overlay host path.
+
+class _ReviewEveryToolSettings extends SettingsNotifier {
+  @override
+  AppSettings build() => AppSettings().copyWith(autoApproveAllTools: false);
+}
 
 class _FakeForkService extends ForkService {
   _FakeForkService(this.seed) : super();
@@ -283,6 +290,9 @@ Widget _buildHarness({
   return ProviderScope(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
+      // These tests exercise the approval chip, which only exists while the
+      // global "auto-approve all tools" toggle is off.
+      settingsProvider.overrideWith(_ReviewEveryToolSettings.new),
       forkServiceProvider.overrideWithValue(service),
       activeChatTargetProvider.overrideWithValue(
         ActiveChatTarget(

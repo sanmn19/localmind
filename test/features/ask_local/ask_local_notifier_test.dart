@@ -424,6 +424,8 @@ AskLocalCardBootstrapPayload _bootstrapPayload({bool webTools = false}) {
   final settings = AppSettings().copyWith(
     webToolsEnabled: webTools,
     defaultSystemPrompt: 'persona framing',
+    // The in-card approval chip only runs with the global auto-approve off.
+    autoApproveAllTools: false,
   );
   return bootstrapFromMap(
     <String, Object?>{
