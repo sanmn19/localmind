@@ -31,6 +31,8 @@ import '../../on_device/providers/on_device_providers.dart';
 import '../../personas/providers/personas_providers.dart';
 import '../../servers/data/models/server.dart';
 import '../../servers/providers/server_providers.dart';
+import '../../voice_mode/providers/voice_session_providers.dart';
+import '../../voice_mode/views/voice_models_screen.dart';
 import '../data/models/app_settings.dart';
 import 'data_backup_actions.dart';
 
@@ -313,6 +315,17 @@ class _SettingsViewsState extends ConsumerState<SettingsViews> {
           label: l10n.manage_tts_models,
           onPressed: () => context.push(AppRoutes.ttsModels),
         ),
+        if (ref.watch(voiceLoopSupportedProvider))
+          _SectionActionButton(
+            icon: HugeIcons.strokeRoundedMic01,
+            label: 'Voice models',
+            description: 'Wake word and speech recognition (on-device)',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const VoiceModelsScreen(),
+              ),
+            ),
+          ),
       ],
     );
 
@@ -343,18 +356,22 @@ class _SettingsViewsState extends ConsumerState<SettingsViews> {
               : null,
           items: models,
           onChanged: (value) async {
-            final model =
-                availableModels.where((m) => m.id == value).firstOrNull;
+            final model = availableModels
+                .where((m) => m.id == value)
+                .firstOrNull;
             final server = (ref.read(serversProvider).value ?? const [])
                 .where((s) => s.id == defaultServerId)
                 .firstOrNull;
             final container = ref.container;
             final raw = server?.switcherBaseUrl?.trim();
             final base = raw == null ? null : Uri.tryParse(raw);
-            if (model != null && server != null && raw != null && base != null) {
+            if (model != null &&
+                server != null &&
+                raw != null &&
+                base != null) {
               final roster =
                   await ref.read(rigRosterProvider(raw).future) ??
-                      const <RigModelEntry>[];
+                  const <RigModelEntry>[];
               final pick = resolveDefaultModelPick(model, roster);
               if (pick.load) {
                 if (!context.mounted) return;
@@ -372,18 +389,20 @@ class _SettingsViewsState extends ConsumerState<SettingsViews> {
                   streaming: ref.read(isStreamingProvider),
                 );
                 if (target != null) {
-                  await container.read(rigLoadProvider.notifier).start(
-                    base,
-                    server.id,
-                    model,
-                    target,
-                    onLoaded: () {
-                      container.invalidate(
-                        availableModelsProvider(server.id),
+                  await container
+                      .read(rigLoadProvider.notifier)
+                      .start(
+                        base,
+                        server.id,
+                        model,
+                        target,
+                        onLoaded: () {
+                          container.invalidate(
+                            availableModelsProvider(server.id),
+                          );
+                          container.invalidate(rigRosterProvider(raw));
+                        },
                       );
-                      container.invalidate(rigRosterProvider(raw));
-                    },
-                  );
                   if (context.mounted) {
                     showRigLoadProgress(context, ref);
                   }
@@ -391,10 +410,7 @@ class _SettingsViewsState extends ConsumerState<SettingsViews> {
                 return;
               }
             }
-            notifier.setDefaultModel(
-              serverId: defaultServerId,
-              modelId: value,
-            );
+            notifier.setDefaultModel(serverId: defaultServerId, modelId: value);
           },
           icon: HugeIcons.strokeRoundedSmartPhone01,
         ),
@@ -1694,8 +1710,10 @@ class _BlockedAppsPickerDialogState extends State<_BlockedAppsPickerDialog> {
         .where((package) => !known.contains(package))
         .map((package) => DeviceAppEntry(label: package, package: package));
     setState(() {
-      _apps = [...apps, ...missing]
-        ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+      _apps = [
+        ...apps,
+        ...missing,
+      ]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
       _loading = false;
     });
   }
@@ -1829,9 +1847,7 @@ class _ScreenMemoryModelSetting extends ConsumerWidget implements _Searchable {
             builder: (context, ref, _) {
               final models = ref.watch(availableModelsProvider(server.id));
               return models.when(
-                loading: () => const Center(
-                  child: CircularProgressIndicator(),
-                ),
+                loading: () => const Center(child: CircularProgressIndicator()),
                 error: (error, _) => Center(
                   child: Text(l10n.screen_memories_processing_model_empty),
                 ),
@@ -2452,12 +2468,14 @@ class _SectionActionButton extends StatelessWidget implements _Searchable {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.description,
     this.keywords = const [],
     this.external = false,
   });
 
   final List<List<dynamic>> icon;
   final String label;
+  final String? description;
   final VoidCallback onPressed;
 
   /// Extra words this row answers to, such as the options it leads to.
@@ -2467,7 +2485,11 @@ class _SectionActionButton extends StatelessWidget implements _Searchable {
   final bool external;
 
   @override
-  List<String> searchTerms(AppLocalizations l10n) => [label, ...keywords];
+  List<String> searchTerms(AppLocalizations l10n) => [
+    label,
+    ?description,
+    ...keywords,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -2483,7 +2505,9 @@ class _SectionActionButton extends StatelessWidget implements _Searchable {
               color: Theme.of(context).colorScheme.onSurface,
             ),
             const SizedBox(width: 12),
-            Expanded(child: _RowLabel(label: label)),
+            Expanded(
+              child: _RowLabel(label: label, description: description),
+            ),
             HugeIcon(
               icon: external
                   ? HugeIcons.strokeRoundedArrowUpRight01

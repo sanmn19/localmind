@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ backup/transfer rules. The downloaded voice models are large,
+     re-downloadable app data and must not consume the backup quota. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="voice_models/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="voice_models/" />
+    </device-transfer>
+</data-extraction-rules>

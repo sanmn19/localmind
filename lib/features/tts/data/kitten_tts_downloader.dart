@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../../core/logger/app_logger.dart';
+import '../../../core/utils/archive_utils.dart';
 import 'kitten_tts_model.dart';
 import 'sherpa_bundle_downloader.dart';
 

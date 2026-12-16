@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../../core/utils/archive_utils.dart';
 import 'model_downloader.dart';
 import 'piper_tts_model.dart';
 import 'sherpa_bundle_downloader.dart';

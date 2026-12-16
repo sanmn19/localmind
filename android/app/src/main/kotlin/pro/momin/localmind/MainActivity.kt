@@ -44,6 +44,7 @@ class MainActivity : AudioServiceActivity() {
     private var askLocalChannel: MethodChannel? = null
     private var askLocalClosedSink: EventChannel.EventSink? = null
     private var hubMcpClient: HubMcpClient? = null
+    private var voiceAudioBridge: VoiceAudioBridge? = null
     private val shareIoExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val shareMainHandler = Handler(Looper.getMainLooper())
 
@@ -73,6 +74,8 @@ class MainActivity : AudioServiceActivity() {
     override fun onDestroy() {
         hubMcpClient?.dispose()
         hubMcpClient = null
+        voiceAudioBridge?.dispose()
+        voiceAudioBridge = null
         super.onDestroy()
     }
 
@@ -371,6 +374,13 @@ class MainActivity : AudioServiceActivity() {
                 askLocalClosedSink = null
             }
         })
+
+        // Voice-mode microphone capture: `localmind/voice_audio` (start/stop)
+        // plus `localmind/voice_audio_frames` (20 ms PCM16 frames).
+        voiceAudioBridge = VoiceAudioBridge(
+            this,
+            flutterEngine.dartExecutor.binaryMessenger
+        )
     }
 
 
