@@ -20,10 +20,19 @@ bool isPermissionSttErrorCode(String code) =>
 bool isNoSpeechSttError(String? error) =>
     error == 'error_no_match' || error == 'error_speech_timeout';
 
+/// Whether [error] is a network-class failure of the cloud-backed speech
+/// service (offline device, unreachable server, or no Google speech backend).
+bool isNetworkSttErrorCode(String error) =>
+    error == 'error_network' ||
+    error == 'error_network_timeout' ||
+    error == 'error_server' ||
+    error == 'error_server_disconnected';
+
 /// Maps a speech_to_text error code to a user-facing message. Anything that
 /// isn't a known code (e.g. an already-readable message) is returned as is.
 String sttErrorMessage(AppLocalizations? l10n, String error) {
   if (l10n == null) return error;
+  if (isNetworkSttErrorCode(error)) return l10n.stt_error_network;
   switch (error) {
     case sttUnavailableCode:
       return l10n.stt_error_unavailable;
@@ -41,11 +50,6 @@ String sttErrorMessage(AppLocalizations? l10n, String error) {
     case 'error_recognizer_busy':
     case 'error_too_many_requests':
       return l10n.stt_error_busy;
-    case 'error_network':
-    case 'error_network_timeout':
-    case 'error_server':
-    case 'error_server_disconnected':
-      return l10n.stt_error_network;
     case 'error_audio':
     case 'error_audio_error':
       return l10n.stt_error_audio;

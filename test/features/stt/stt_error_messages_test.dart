@@ -35,4 +35,17 @@ void main() {
     expect(isNoSpeechSttError('error_speech_timeout'), isTrue);
     expect(isNoSpeechSttError('error_client'), isFalse);
   });
+
+  test('maps network-class failures to the connection message', () {
+    for (final code in const [
+      'error_network',
+      'error_network_timeout',
+      'error_server',
+      'error_server_disconnected',
+    ]) {
+      expect(isNetworkSttErrorCode(code), isTrue);
+      expect(sttErrorMessage(l10n, code), l10n.stt_error_network);
+    }
+    expect(isNetworkSttErrorCode('error_no_match'), isFalse);
+  });
 }

@@ -70,6 +70,71 @@ void main() {
     expect(platform.onDeviceFlags.last, isFalse);
   });
 
+  for (final code in const [
+    'error_network',
+    'error_network_timeout',
+    'error_server',
+    'error_server_disconnected',
+  ]) {
+    test('retries once on $code with the on-device recognizer', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await startListening();
+      expect(platform.onDeviceFlags, [false]);
+
+      platform.emitError(code);
+      await waitForRetry();
+
+      expect(platform.onDeviceFlags, [false, true]);
+      expect(container.read(sttProvider).error, isNull);
+    });
+  }
+
+  test('surfaces a network error when the on-device retry fails too', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await startListening();
+    platform.emitError('error_network');
+    await waitForRetry();
+    platform.emitError('error_network');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(platform.onDeviceFlags, [false, true]);
+    expect(container.read(sttProvider).error, 'error_network');
+
+    // Both recognizers are unreachable, so the next attempt starts over with
+    // the default one.
+    await startListening();
+    expect(platform.onDeviceFlags.last, isFalse);
+  });
+
+  test(
+    'keeps the on-device recognizer after a successful network fallback',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await startListening();
+      platform.emitError('error_network');
+      await waitForRetry();
+      platform.emitError('error_no_match');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(container.read(sttProvider).error, 'error_no_match');
+
+      await startListening();
+      expect(platform.onDeviceFlags, [false, true, true]);
+    },
+  );
+
+  test('does not switch recognizers for network errors off Android', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await startListening();
+    platform.emitError('error_network');
+    await Future<void>.delayed(
+      SttNotifier.clientErrorRetryDelay + const Duration(milliseconds: 50),
+    );
+
+    expect(platform.onDeviceFlags, [false]);
+    expect(container.read(sttProvider).error, 'error_network');
+  });
+
   test('does not retry after the caller stopped listening', () async {
     await startListening();
     platform.emitError('error_client');

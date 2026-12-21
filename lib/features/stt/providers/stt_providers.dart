@@ -43,11 +43,13 @@ class SttState {
 }
 
 class SttNotifier extends Notifier<SttState> {
-  SttNotifier({SpeechToText Function()? speechFactory, MicPermissionClient? micPermission})
-    : _speechFactory = speechFactory ?? SpeechToText.new,
-      _micPermission = micPermission ?? const MicPermissionClientImpl();
+  SttNotifier({
+    SpeechToText Function()? speechFactory,
+    MicPermissionClient? micPermission,
+  }) : _speechFactory = speechFactory ?? SpeechToText.new,
+       _micPermission = micPermission ?? const MicPermissionClientImpl();
 
-  /// Delay before re-listening after an `error_client`, giving the platform
+  /// Delay before re-listening after a recognizer error, giving the platform
   /// recognizer time to release the previous session.
   static const clientErrorRetryDelay = Duration(milliseconds: 300);
 
@@ -65,10 +67,11 @@ class SttNotifier extends Notifier<SttState> {
   // Re-issues the current listen() with the same callbacks. Null when no
   // listen is in flight.
   Future<void> Function()? _relisten;
-  bool _retriedClientError = false;
+  bool _retriedRecognizerError = false;
   // Android: use the on-device recognizer instead of the default service.
-  // Flipped after an `error_client`, which is what devices without Google
-  // speech services (e.g. GrapheneOS) report for the default one (#100).
+  // Flipped after an `error_client` (devices without Google speech services,
+  // e.g. GrapheneOS, report that for the default one, #100) or a network-class
+  // error (offline device or cloud speech backend unreachable).
   bool _useOnDeviceRecognizer = false;
   bool _switchedRecognizerForRetry = false;
 
@@ -103,19 +106,28 @@ class SttNotifier extends Notifier<SttState> {
       final available = await _speech.initialize(
         onError: (val) {
           if (!ref.mounted) return;
-          Log.error('STT error: ${val.errorMsg} - permanent: ${val.permanent}');
-          if (val.errorMsg == 'error_client' && _retryAfterClientError()) {
+          final code = val.errorMsg;
+          Log.error('STT error: $code - permanent: ${val.permanent}');
+          if (code == 'error_client' && _retryCurrentListen(errorCode: code)) {
             return;
           }
-          if (isPermissionSttErrorCode(val.errorMsg)) {
+          if (isNetworkSttErrorCode(code) &&
+              _retryCurrentListen(errorCode: code, forceOnDevice: true)) {
+            return;
+          }
+          if (isPermissionSttErrorCode(code)) {
             // Samsung/One UI recognizers can report permission-class errors
             // even when the OS grant is fine. Re-check the real state before
             // blaming the permission.
-            unawaited(_handleRecognizerPermissionError(val.errorMsg));
+            unawaited(_handleRecognizerPermissionError(code));
             return;
           }
-          _forgetRecognizerSwitchRetry();
-          state = state.copyWith(error: val.errorMsg, isListening: false);
+          if (code == 'error_client' || isNetworkSttErrorCode(code)) {
+            // The retry recognizer failed too; go back to the original one
+            // for the next attempt.
+            _forgetRecognizerSwitchRetry();
+          }
+          state = state.copyWith(error: code, isListening: false);
         },
         onStatus: (val) {
           if (!ref.mounted) return;
@@ -192,7 +204,7 @@ class SttNotifier extends Notifier<SttState> {
       state = state.copyWith(error: code, isListening: false);
       return;
     }
-    if (_retryAfterClientError()) return;
+    if (_retryCurrentListen(errorCode: code)) return;
     _forgetRecognizerSwitchRetry();
     state = state.copyWith(error: sttUnavailableCode, isListening: false);
   }
@@ -229,7 +241,7 @@ class SttNotifier extends Notifier<SttState> {
       recognizedWords: '',
       clearError: true,
     );
-    _retriedClientError = false;
+    _retriedRecognizerError = false;
     _switchedRecognizerForRetry = false;
     _relisten = () => _listen(
       onResult: onResult,
@@ -279,19 +291,28 @@ class SttNotifier extends Notifier<SttState> {
     }
   }
 
-  /// Retries the current listen once after an `error_client`. On Android the
-  /// retry switches between the default and the on-device recognizer.
-  /// Returns false when the error should be surfaced instead.
-  bool _retryAfterClientError() {
+  /// Retries the current listen once. On Android, [forceOnDevice] pins the
+  /// retry to the on-device recognizer (used after a network-class failure of
+  /// the cloud-backed default); otherwise the retry switches between the
+  /// default and on-device recognizers. Returns false when the error should
+  /// be surfaced instead.
+  bool _retryCurrentListen({
+    required String errorCode,
+    bool forceOnDevice = false,
+  }) {
     final relisten = _relisten;
-    if (relisten == null || _retriedClientError) return false;
-    _retriedClientError = true;
+    if (relisten == null || _retriedRecognizerError) return false;
+    if (forceOnDevice) {
+      if (defaultTargetPlatform != TargetPlatform.android) return false;
+      if (_useOnDeviceRecognizer) return false;
+    }
+    _retriedRecognizerError = true;
     if (defaultTargetPlatform == TargetPlatform.android) {
-      _useOnDeviceRecognizer = !_useOnDeviceRecognizer;
+      _useOnDeviceRecognizer = forceOnDevice || !_useOnDeviceRecognizer;
       _switchedRecognizerForRetry = true;
     }
     Log.warning(
-      'STT error_client, retrying once '
+      'STT $errorCode, retrying once '
       '(onDevice: $_useOnDeviceRecognizer)',
     );
     final session = _session;
