@@ -1214,6 +1214,9 @@ void main() {
                       'input_price': 3e-06,
                       'output_price': 1.5e-05,
                       'supports_reasoning': true,
+                      'reasoning': {
+                        'supported_efforts': ['low', 'high', 'max'],
+                      },
                       'supports_tool_calling': true,
                     },
                   ],
@@ -1232,6 +1235,7 @@ void main() {
         expect(managed.name, 'Claude Sonnet 4.5');
         expect(managed.contextLength, 1000000);
         expect(managed.supportsReasoning, isTrue);
+        expect(managed.supportedReasoningEfforts, ['low', 'high', 'max']);
         expect(managed.supportsToolUse, isTrue);
         expect(managed.inputPricePerMillion, closeTo(3.0, 0.0001));
         expect(managed.outputPricePerMillion, closeTo(15.0, 0.0001));

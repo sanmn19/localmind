@@ -50,6 +50,58 @@ void main() {
   );
 
   test(
+    'fetchRoster decodes reasoning_effort string and integer metadata',
+    () async {
+      final service = RigModelSwitcherService(
+        _dioWith({
+          'models': [
+            {
+              'name': 'ds41-flare',
+              'label': 'DeepSeek V4.1 Flash',
+              'served_model_name': 'DeepSeek-V4.1-Flash',
+              'reasoning_effort': {
+                'parameter': 'chat_template_kwargs.reasoning_effort',
+                'types': ['string', 'integer'],
+                'string_values': ['low', 'medium', 'high', 'max'],
+                'integer': {'min': 50, 'max': 100},
+                'default': 'high',
+                'aliases': {'medium': 62},
+              },
+            },
+            {
+              'name': 'integer-only',
+              'label': 'Integer only',
+              'served_model_name': 'Integer-Model',
+              'reasoning_effort': {
+                'types': ['integer'],
+                'integer': {'min': 10, 'max': 40},
+                'default': 20,
+              },
+            },
+          ],
+        }),
+      );
+
+      final roster = await service.fetchRoster(Uri.parse('http://rig:9000'));
+
+      final effort = roster.first.reasoningEffort!;
+      expect(effort.parameter, 'chat_template_kwargs.reasoning_effort');
+      expect(effort.types, ['string', 'integer']);
+      expect(effort.stringValues, ['low', 'medium', 'high', 'max']);
+      expect(effort.integerMin, 50);
+      expect(effort.integerMax, 100);
+      expect(effort.defaultValue, 'high');
+
+      final integerOnly = roster.last.reasoningEffort!;
+      expect(integerOnly.types, ['integer']);
+      expect(integerOnly.stringValues, isEmpty);
+      expect(integerOnly.integerMin, 10);
+      expect(integerOnly.integerMax, 40);
+      expect(integerOnly.defaultValue, 20);
+    },
+  );
+
+  test(
     'fetchRoster accepts a bare JSON array and defaults enabled/active',
     () async {
       final service = RigModelSwitcherService(

@@ -57,6 +57,22 @@ void main() {
     });
   });
 
+  group('maxEffortForModel', () {
+    test('picks the heaviest advertised effort', () {
+      expect(
+        maxEffortForModel(const ['low', 'medium', 'high', 'max']),
+        ReasoningEffort.max,
+      );
+      expect(maxEffortForModel(const ['high', 'low']), ReasoningEffort.high);
+      expect(maxEffortForModel(const ['max']), ReasoningEffort.max);
+    });
+
+    test('falls back to the heaviest default effort when unknown', () {
+      expect(maxEffortForModel(null), ReasoningEffort.high);
+      expect(maxEffortForModel(const []), ReasoningEffort.high);
+    });
+  });
+
   group('hasGranularReasoningChoice', () {
     test('true for unknown and granular lists', () {
       expect(hasGranularReasoningChoice(null), isTrue);
@@ -112,6 +128,18 @@ void main() {
       final model = modelWithEfforts(const ['high'], defaultEffort: 'high');
       expect(
         resolveEffortForModel(model, ReasoningEffort.low),
+        ReasoningEffort.high,
+      );
+    });
+
+    test('prefers the heaviest supported effort over the default', () {
+      final model = modelWithEfforts(const [
+        'low',
+        'medium',
+        'high',
+      ], defaultEffort: 'medium');
+      expect(
+        resolveEffortForModel(model, ReasoningEffort.max),
         ReasoningEffort.high,
       );
     });

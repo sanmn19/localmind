@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
 import 'package:localmind/core/providers/service_providers.dart';
 import 'package:localmind/core/providers/storage_providers.dart';
+import 'package:localmind/features/chat/providers/chat_reasoning_providers.dart';
 import 'package:localmind/features/chat/providers/model_selection_providers.dart';
 import 'package:localmind/features/models/data/models/model_info.dart';
 import 'package:localmind/features/on_device/providers/on_device_providers.dart';
@@ -318,6 +319,72 @@ void main() {
 
         // Should complete without uncaught StateError
         expect(future, completes);
+      },
+    );
+  });
+
+  group('SelectedModelNotifier reasoning defaults', () {
+    ModelInfo model(String id, List<String> efforts) => ModelInfo(
+      id: id,
+      name: id,
+      serverType: ServerType.openAICompatible,
+      serverId: 'server-1',
+      supportsReasoning: true,
+      supportedReasoningEfforts: efforts,
+      reasoningEffortIntegerMax: 100,
+      reasoningEffortParameter: 'chat_template_kwargs.reasoning_effort',
+    );
+
+    test('defaults a newly selected model to its max effort', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      container
+          .read(selectedModelProvider.notifier)
+          .setModel(model('m1', const ['low', 'medium', 'high', 'max']));
+
+      expect(
+        container.read(chatReasoningConfigProvider).effort,
+        ReasoningEffort.max,
+      );
+    });
+
+    test('picks the heaviest advertised effort when max is unavailable', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      container
+          .read(selectedModelProvider.notifier)
+          .setModel(model('m1', const ['low', 'medium', 'high']));
+
+      expect(
+        container.read(chatReasoningConfigProvider).effort,
+        ReasoningEffort.high,
+      );
+    });
+
+    test(
+      'keeps a manual lowering on the same model and resets for a new model',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final selected = container.read(selectedModelProvider.notifier);
+        final reasoning = container.read(chatReasoningConfigProvider.notifier);
+
+        selected.setModel(model('m1', const ['low', 'medium', 'high', 'max']));
+        reasoning.setEffort(ReasoningEffort.low);
+
+        selected.setModel(model('m1', const ['low', 'medium', 'high', 'max']));
+        expect(
+          container.read(chatReasoningConfigProvider).effort,
+          ReasoningEffort.low,
+        );
+
+        selected.setModel(model('m2', const ['low', 'high', 'max']));
+        expect(
+          container.read(chatReasoningConfigProvider).effort,
+          ReasoningEffort.max,
+        );
       },
     );
   });

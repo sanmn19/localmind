@@ -33,6 +33,16 @@ class ChatParameters {
   /// snapping efforts.
   final String? reasoningDefaultOption;
 
+  /// Highest advertised integer effort for the active model, if any. When set
+  /// and [reasoningEffort] is the heaviest level, the request sends this
+  /// integer instead of a string effort.
+  final int? reasoningEffortIntegerMax;
+
+  /// Optional wire path for the reasoning effort field (e.g.
+  /// `chat_template_kwargs.reasoning_effort`). Null sends the provider's
+  /// standard `reasoning_effort` key.
+  final String? reasoningEffortParameter;
+
   const ChatParameters({
     required this.temperature,
     required this.topP,
@@ -48,6 +58,8 @@ class ChatParameters {
     this.reasoningEffort = ReasoningEffort.low,
     this.reasoningAllowedOptions,
     this.reasoningDefaultOption,
+    this.reasoningEffortIntegerMax,
+    this.reasoningEffortParameter,
   });
 
   factory ChatParameters.defaults() => const ChatParameters(
@@ -72,6 +84,8 @@ class ChatParameters {
     ReasoningEffort? reasoningEffort,
     List<String>? reasoningAllowedOptions,
     String? reasoningDefaultOption,
+    int? reasoningEffortIntegerMax,
+    String? reasoningEffortParameter,
   }) {
     return ChatParameters(
       temperature: temperature ?? this.temperature,
@@ -90,6 +104,10 @@ class ChatParameters {
           reasoningAllowedOptions ?? this.reasoningAllowedOptions,
       reasoningDefaultOption:
           reasoningDefaultOption ?? this.reasoningDefaultOption,
+      reasoningEffortIntegerMax:
+          reasoningEffortIntegerMax ?? this.reasoningEffortIntegerMax,
+      reasoningEffortParameter:
+          reasoningEffortParameter ?? this.reasoningEffortParameter,
     );
   }
 }

@@ -897,6 +897,80 @@ void main() {
       },
     );
 
+    test(
+      'sends integer max at the provider-advertised parameter path for max effort',
+      () async {
+        final interceptor = CapturingStreamInterceptor(['data: [DONE]']);
+        final service = OpenAICompatibleChatService(
+          Dio()..interceptors.add(interceptor),
+        );
+
+        await service
+            .sendMessage(
+              server: _openAiTestServer(),
+              modelId: 'DeepSeek-V4.1-Flash',
+              messages: [
+                Message(
+                  id: 'u1',
+                  conversationId: 'conversation',
+                  role: MessageRole.user,
+                  content: 'Hello',
+                  createdAt: DateTime.now(),
+                ),
+              ],
+              params: ChatParameters.defaults().copyWith(
+                reasoningEnabled: true,
+                reasoningEffort: ReasoningEffort.max,
+                reasoningEffortIntegerMax: 100,
+                reasoningEffortParameter:
+                    'chat_template_kwargs.reasoning_effort',
+              ),
+            )
+            .toList();
+
+        final body = interceptor.capturedRequest!.data as Map<String, dynamic>;
+        expect(body.containsKey('reasoning_effort'), isFalse);
+        expect(body['chat_template_kwargs'], {'reasoning_effort': 100});
+      },
+    );
+
+    test(
+      'keeps string effort at the provider-advertised path when lowering from max',
+      () async {
+        final interceptor = CapturingStreamInterceptor(['data: [DONE]']);
+        final service = OpenAICompatibleChatService(
+          Dio()..interceptors.add(interceptor),
+        );
+
+        await service
+            .sendMessage(
+              server: _openAiTestServer(),
+              modelId: 'DeepSeek-V4.1-Flash',
+              messages: [
+                Message(
+                  id: 'u1',
+                  conversationId: 'conversation',
+                  role: MessageRole.user,
+                  content: 'Hello',
+                  createdAt: DateTime.now(),
+                ),
+              ],
+              params: ChatParameters.defaults().copyWith(
+                reasoningEnabled: true,
+                reasoningEffort: ReasoningEffort.high,
+                reasoningEffortIntegerMax: 100,
+                reasoningEffortParameter:
+                    'chat_template_kwargs.reasoning_effort',
+              ),
+            )
+            .toList();
+
+        final body = interceptor.capturedRequest!.data as Map<String, dynamic>;
+        expect(body.containsKey('reasoning_effort'), isFalse);
+        expect(body['chat_template_kwargs'], {'reasoning_effort': 'high'});
+      },
+    );
+
     test('omits reasoning keys when reasoning is unsupported (null)', () async {
       final interceptor = CapturingStreamInterceptor(['data: [DONE]']);
       final service = OpenAICompatibleChatService(

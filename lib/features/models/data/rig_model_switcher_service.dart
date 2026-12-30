@@ -124,5 +124,67 @@ class RigModelSwitcherService implements RigModelSwitcherApi {
     servedModelName: (entry['served_model_name'] as String?)?.trim() ?? '',
     enabled: entry['enabled'] as bool? ?? true,
     active: entry['active'] as bool? ?? false,
+    reasoningEffort: _reasoningEffortFrom(entry['reasoning_effort']),
   );
+
+  RigReasoningEffort? _reasoningEffortFrom(dynamic raw) {
+    if (raw is! Map) return null;
+    final parameter = raw['parameter']?.toString().trim();
+    final normalizedParameter = parameter == null || parameter.isEmpty
+        ? null
+        : parameter;
+
+    final typesRaw = raw['types'];
+    final types = typesRaw is List
+        ? typesRaw
+              .map((value) => value.toString().trim().toLowerCase())
+              .where((value) => value.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+
+    final stringsRaw =
+        raw['string_values'] ?? raw['supported_efforts'] ?? raw['values'];
+    final stringValues = stringsRaw is List
+        ? stringsRaw
+              .map((value) => value.toString().trim().toLowerCase())
+              .where((value) => value.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+
+    final integerRaw = raw['integer'];
+    int? integerMin;
+    int? integerMax;
+    if (integerRaw is Map) {
+      integerMin = _toInt(integerRaw['min']);
+      integerMax = _toInt(integerRaw['max']);
+    } else if (integerRaw is num) {
+      integerMax = integerRaw.toInt();
+    }
+
+    final defaultValue = raw['default'];
+    if (normalizedParameter == null &&
+        types.isEmpty &&
+        stringValues.isEmpty &&
+        integerMin == null &&
+        integerMax == null &&
+        defaultValue == null) {
+      return null;
+    }
+
+    return RigReasoningEffort(
+      parameter: normalizedParameter,
+      types: types,
+      stringValues: stringValues,
+      integerMin: integerMin,
+      integerMax: integerMax,
+      defaultValue: defaultValue,
+    );
+  }
+
+  int? _toInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
+  }
 }
