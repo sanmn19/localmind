@@ -156,6 +156,99 @@ void main() {
   });
 
   test(
+    'typing instead of speaking sends the typed question with the screenshot',
+    () async {
+      final container = buildContainer(_visionModel(supportsVision: true));
+      addTearDown(container.dispose);
+      final notifier = container.read(voiceModeProvider.notifier);
+
+      notifier.startSession(assistantScreenshotPath: '/tmp/screen.png');
+      await _flushAsyncWork();
+      await notifier.pauseListeningForTyping();
+
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.idle);
+      expect(stt.cancelCount, 1);
+
+      await notifier.sendTypedText('  what does this document say?  ');
+
+      expect(stt.cancelCount, 2);
+      expect(chat.newConversationCount, 1);
+      expect(chat.sentMessages, hasLength(1));
+      expect(chat.sentMessages.single.$1, 'what does this document say?');
+      expect(chat.sentMessages.single.$2?.single.path, '/tmp/screen.png');
+      expect(container.read(voiceModeProvider).phase, VoiceModePhase.sent);
+    },
+  );
+
+  test('a typed question respects the screenshot exclusion toggle', () async {
+    final container = buildContainer(_visionModel(supportsVision: true));
+    addTearDown(container.dispose);
+    final notifier = container.read(voiceModeProvider.notifier);
+
+    notifier.startSession(assistantScreenshotPath: '/tmp/screen.png');
+    await _flushAsyncWork();
+    notifier.toggleExcludeScreenshot();
+    await notifier.sendTypedText('follow up please');
+
+    expect(chat.newConversationCount, 0);
+    expect(chat.sentMessages, hasLength(1));
+    expect(chat.sentMessages.single.$1, 'follow up please');
+    expect(chat.sentMessages.single.$2, isNull);
+  });
+
+  test(
+    'an empty typed send still submits a pending screenshot alone',
+    () async {
+      final container = buildContainer(_visionModel(supportsVision: true));
+      addTearDown(container.dispose);
+
+      container
+          .read(voiceModeProvider.notifier)
+          .startSession(assistantScreenshotPath: '/tmp/screen.png');
+      await _flushAsyncWork();
+      await container.read(voiceModeProvider.notifier).sendTypedText('   ');
+
+      expect(chat.newConversationCount, 1);
+      expect(chat.sentMessages, hasLength(1));
+      expect(chat.sentMessages.single.$1, '');
+      expect(chat.sentMessages.single.$2?.single.path, '/tmp/screen.png');
+    },
+  );
+
+  test('an empty typed send without context is refused', () async {
+    final container = buildContainer(_visionModel(supportsVision: true));
+    addTearDown(container.dispose);
+    final notifier = container.read(voiceModeProvider.notifier);
+
+    notifier.startSession();
+    await _flushAsyncWork();
+    await notifier.sendTypedText('   ');
+
+    expect(chat.sentMessages, isEmpty);
+  });
+
+  test(
+    'a typed question degrades to plain text for non-vision models',
+    () async {
+      final container = buildContainer(_visionModel(supportsVision: false));
+      addTearDown(container.dispose);
+
+      container
+          .read(voiceModeProvider.notifier)
+          .startSession(assistantScreenshotPath: '/tmp/screen.png');
+      await _flushAsyncWork();
+      await container
+          .read(voiceModeProvider.notifier)
+          .sendTypedText('describe my battery usage');
+
+      expect(chat.newConversationCount, 0);
+      expect(chat.sentMessages, hasLength(1));
+      expect(chat.sentMessages.single.$1, 'describe my battery usage');
+      expect(chat.sentMessages.single.$2, isNull);
+    },
+  );
+
+  test(
     'a screenshot silently degrades to plain text for non-vision models',
     () async {
       final container = buildContainer(_visionModel(supportsVision: false));
@@ -234,6 +327,7 @@ class _RecordingChatNotifier extends ChatNotifier {
 
 class _RecordingSttNotifier extends SttNotifier {
   int startCount = 0;
+  int cancelCount = 0;
   void Function(String)? _onResultSink;
 
   @override
@@ -256,7 +350,9 @@ class _RecordingSttNotifier extends SttNotifier {
   void speak(String words) => _onResultSink?.call(words);
 
   @override
-  Future<void> cancelListening() async {}
+  Future<void> cancelListening() async {
+    cancelCount++;
+  }
 }
 
 class _StubTtsNotifier extends TtsNotifier {

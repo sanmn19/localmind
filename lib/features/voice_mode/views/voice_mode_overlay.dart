@@ -23,6 +23,7 @@ import '../../tts/views/tts_model_manager_screen.dart';
 import '../providers/voice_mode_provider.dart';
 import '../voice_mode_palette.dart';
 import 'components/voice_mode_controls.dart';
+import 'components/voice_mode_text_input.dart';
 import 'components/voice_transcript.dart';
 import 'components/voice_visualizer.dart';
 
@@ -85,9 +86,13 @@ class VoiceModeOverlay extends ConsumerStatefulWidget {
 }
 
 class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
+  final TextEditingController _textController = TextEditingController();
+  final FocusNode _textFocusNode = FocusNode();
+
   @override
   void initState() {
     super.initState();
+    _textFocusNode.addListener(_handleTextFocusChange);
     // Start the voice session once the overlay is mounted.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref
@@ -99,6 +104,44 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
         unawaited(_showScreenContextHint());
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _textFocusNode.removeListener(_handleTextFocusChange);
+    _textFocusNode.dispose();
+    _textController.dispose();
+    super.dispose();
+  }
+
+  /// Typing takes over from the microphone: focus opens the keyboard so the
+  /// recognizer must stop (otherwise speech recognition could auto-send over
+  /// the half-typed message).
+  void _handleTextFocusChange() {
+    if (!_textFocusNode.hasFocus) return;
+    final phase = ref.read(voiceModeProvider).phase;
+    if (phase == VoiceModePhase.listening || phase == VoiceModePhase.error) {
+      unawaited(ref.read(voiceModeProvider.notifier).pauseListeningForTyping());
+    }
+  }
+
+  Future<void> _submitTyped() async {
+    final state = ref.read(voiceModeProvider);
+    if (state.phase == VoiceModePhase.processing ||
+        state.phase == VoiceModePhase.sent) {
+      return;
+    }
+    final text = _textController.text;
+    if (text.trim().isEmpty && !_canSendScreenshotAlone(state)) return;
+    _textController.clear();
+    _textFocusNode.unfocus();
+    unawaited(ref.read(voiceModeProvider.notifier).sendTypedText(text));
+  }
+
+  bool _canSendScreenshotAlone(VoiceModeState state) {
+    if (!state.screenshotPending || state.excludeScreenshot) return false;
+    return ref.read(activeChatTargetProvider).selectedModel?.supportsVision ??
+        false;
   }
 
   /// An assistant invocation triggered no screen snapshot. Either the
@@ -133,6 +176,7 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
     if (!mounted) return;
     final router = GoRouter.of(context);
     final notifier = ref.read(voiceModeProvider.notifier);
+    FocusScope.of(context).unfocus();
     if (mounted) context.pop();
     router.go(AppRoutes.home);
     unawaited(notifier.endSession());
@@ -154,6 +198,7 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
         ref.read(voiceModeProvider.notifier).stopListeningAndSend();
       case VoiceModePhase.idle:
       case VoiceModePhase.error:
+        FocusScope.of(context).unfocus();
         ref.read(voiceModeProvider.notifier).startListening();
       case VoiceModePhase.processing:
       case VoiceModePhase.speaking:
@@ -272,6 +317,7 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
       220.0,
       380.0,
     );
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return PopScope(
       canPop: false,
@@ -395,6 +441,24 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                           ),
                         ),
                         const SizedBox(height: 10),
+                      ] else if (keyboardVisible) ...[
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 32,
+                              ),
+                              child: _StreamingTranscript(
+                                phase: state.phase,
+                                transcript: state.transcript,
+                                response: state.response,
+                                error: state.error,
+                              ),
+                            ),
+                          ),
+                        ),
                       ] else ...[
                         const Spacer(flex: 2),
                         GestureDetector(
@@ -422,6 +486,17 @@ class _VoiceModeOverlayState extends ConsumerState<VoiceModeOverlay> {
                           child: Center(child: VoiceTargetChip()),
                         ),
                       ],
+
+                      if (!showInlineModelPicker)
+                        VoiceModeTextInput(
+                          controller: _textController,
+                          focusNode: _textFocusNode,
+                          enabled:
+                              state.phase != VoiceModePhase.processing &&
+                              state.phase != VoiceModePhase.sent,
+                          canSendEmpty: _canSendScreenshotAlone(state),
+                          onSubmitted: () => unawaited(_submitTyped()),
+                        ),
 
                       VoiceModeControls(
                         phase: state.phase,
