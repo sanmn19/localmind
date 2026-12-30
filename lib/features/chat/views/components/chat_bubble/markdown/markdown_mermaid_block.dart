@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hugeicons/hugeicons.dart';
@@ -171,9 +173,15 @@ class _MermaidPreview extends StatefulWidget {
 }
 
 class _MermaidPreviewState extends State<_MermaidPreview> {
+  static const double _minScale = 1.0;
+  static const double _maxScale = 5.0;
+
   final TransformationController _transformationController =
       TransformationController();
   Size? _sceneSize;
+  Size _viewportSize = Size.zero;
+  double _gestureStartScale = 1.0;
+  Offset? _referenceFocalPoint;
 
   @override
   void dispose() {
@@ -190,6 +198,63 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
     setState(() => _sceneSize = next);
   }
 
+  bool get _isZoomed =>
+      _transformationController.value.getMaxScaleOnAxis() > _minScale + 0.01;
+
+  void _handleScaleStart(ScaleStartDetails details) {
+    _gestureStartScale = _transformationController.value.getMaxScaleOnAxis();
+    _referenceFocalPoint = _transformationController.toScene(
+      details.localFocalPoint,
+    );
+  }
+
+  void _handleScaleUpdate(ScaleUpdateDetails details) {
+    final current = _transformationController.value;
+    final currentScale = current.getMaxScaleOnAxis();
+    final desiredScale = (_gestureStartScale * details.scale).clamp(
+      _minScale,
+      _maxScale,
+    );
+    final scaleChange = desiredScale / currentScale;
+    final next = current.clone();
+    if ((scaleChange - 1.0).abs() > 1e-6) {
+      next.scaleByDouble(scaleChange, scaleChange, scaleChange, 1);
+    }
+
+    final focalScene = _scenePoint(next, details.localFocalPoint);
+    final reference = _referenceFocalPoint;
+    if (reference != null) {
+      final delta = focalScene - reference;
+      next.translateByDouble(delta.dx, delta.dy, 0, 1);
+    }
+
+    // Keep the viewport covered by the scaled diagram: no blank gaps and no
+    // panning slack at fit scale, so one-finger drags fall through to chat.
+    final viewport = _viewportSize;
+    final scale = next.getMaxScaleOnAxis();
+    final minX = viewport.width * (1 - scale);
+    final minY = viewport.height * (1 - scale);
+    final translation = next.getTranslation();
+    next.setTranslationRaw(
+      translation.x.clamp(minX, 0.0),
+      translation.y.clamp(minY, 0.0),
+      0.0,
+    );
+
+    _transformationController.value = next;
+    _referenceFocalPoint = _transformationController.toScene(
+      details.localFocalPoint,
+    );
+  }
+
+  void _handleScaleEnd(ScaleEndDetails details) {
+    _referenceFocalPoint = null;
+  }
+
+  static Offset _scenePoint(Matrix4 matrix, Offset viewportPoint) {
+    return MatrixUtils.transformPoint(Matrix4.inverted(matrix), viewportPoint);
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -203,27 +268,50 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
           // First frame before Mermaid reports the laid-out scene size.
           height = (maxWidth * 0.5).clamp(120.0, 240.0);
         }
+        _viewportSize = Size(maxWidth, height);
+        final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
         return SizedBox(
           width: maxWidth,
           height: height,
-          child: InteractiveViewer(
-            key: const ValueKey('mermaid_diagram_zoom'),
-            transformationController: _transformationController,
-            minScale: 1.0,
-            maxScale: 5.0,
-            panEnabled: true,
-            scaleEnabled: true,
-            clipBehavior: Clip.hardEdge,
-            child: FittedBox(
-              fit: BoxFit.contain,
-              child: MermaidDiagram(
-                source: widget.source,
-                theme: widget.theme,
-                onSceneChanged: _handleSceneChanged,
-                errorBuilder: (context, error) => _MermaidErrorBody(
+          child: RawGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            gestures: <Type, GestureRecognizerFactory>{
+              _MermaidScaleGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    _MermaidScaleGestureRecognizer
+                  >(
+                    () => _MermaidScaleGestureRecognizer(
+                      debugOwner: this,
+                      isZoomed: () => _isZoomed,
+                    ),
+                    (recognizer) {
+                      recognizer
+                        ..onStart = _handleScaleStart
+                        ..onUpdate = _handleScaleUpdate
+                        ..onEnd = _handleScaleEnd
+                        ..gestureSettings = gestureSettings;
+                    },
+                  ),
+            },
+            child: InteractiveViewer(
+              key: const ValueKey('mermaid_diagram_zoom'),
+              transformationController: _transformationController,
+              minScale: _minScale,
+              maxScale: _maxScale,
+              panEnabled: true,
+              scaleEnabled: true,
+              clipBehavior: Clip.hardEdge,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: MermaidDiagram(
                   source: widget.source,
-                  error: error,
-                  isDark: widget.isDark,
+                  theme: widget.theme,
+                  onSceneChanged: _handleSceneChanged,
+                  errorBuilder: (context, error) => _MermaidErrorBody(
+                    source: widget.source,
+                    error: error,
+                    isDark: widget.isDark,
+                  ),
                 ),
               ),
             ),
@@ -231,6 +319,36 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
         );
       },
     );
+  }
+}
+
+/// Scale recognizer that claims two-finger gestures as soon as the second
+/// pointer lands (and one-finger drags once zoomed). Without this, the
+/// ancestor `SelectionArea`'s horizontal-drag recognizer eagerly wins the
+/// arena on Android while a slow pinch is still building span, so the diagram
+/// never zooms inside a chat message. Claiming early also keeps the chat
+/// scroller from stealing two-finger pans.
+class _MermaidScaleGestureRecognizer extends ScaleGestureRecognizer {
+  _MermaidScaleGestureRecognizer({super.debugOwner, required this.isZoomed});
+
+  final bool Function() isZoomed;
+  int _pointerCount = 0;
+
+  @override
+  void handleEvent(PointerEvent event) {
+    super.handleEvent(event);
+    if (event is PointerDownEvent) {
+      _pointerCount++;
+      if (_pointerCount >= 2) {
+        resolve(GestureDisposition.accepted);
+      }
+    } else if (event is PointerMoveEvent && _pointerCount == 1) {
+      if (isZoomed()) {
+        resolve(GestureDisposition.accepted);
+      }
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _pointerCount = math.max(0, _pointerCount - 1);
+    }
   }
 }
 
