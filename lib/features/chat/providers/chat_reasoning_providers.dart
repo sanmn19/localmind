@@ -64,6 +64,14 @@ List<ReasoningEffort> effortsForModel(List<String>? supported) {
   ];
 }
 
+/// Returns the heaviest effort to use by default for [supported].
+///
+/// This is the last entry from [effortsForModel], so unknown providers fall
+/// back to `high` (the heaviest of the classic low/medium/high set).
+ReasoningEffort maxEffortForModel(List<String>? supported) {
+  return effortsForModel(supported).last;
+}
+
 /// True when [supported] advertises at least one granular effort
 /// (`minimal`/`low`/`medium`/`high`/`xhigh`/`max`). Binary LM Studio models
 /// (`["off","on"]`) return false — the UI should hide the effort picker and
@@ -75,7 +83,7 @@ bool hasGranularReasoningChoice(List<String>? supported) {
 }
 
 /// Resolves the effort to actually send for [model], snapping [current] to
-/// the model's advertised default when [current] isn't supported. Used when
+/// the heaviest supported effort when [current] isn't supported. Used when
 /// building request params so a stale UI config never produces an invalid
 /// `reasoning_effort` (e.g. `low` for a model that only supports `high`).
 /// Comparison is case-insensitive so LM Studio `allowed_options` (which may
@@ -92,14 +100,6 @@ ReasoningEffort resolveEffortForModel(
   final normalized = supported.map((e) => e.trim().toLowerCase()).toSet();
   if (normalized.contains(current.apiValue)) return current;
   if (!hasGranularReasoningChoice(supported)) return current;
-  final defaultVal = model?.defaultReasoningEffort?.trim().toLowerCase();
-  if (defaultVal != null && normalized.contains(defaultVal)) {
-    // Default may be "on"/"off" for LM Studio binary models; only snap to
-    // it when it is an actual effort value.
-    for (final e in ReasoningEffort.values) {
-      if (e.apiValue == defaultVal) return e;
-    }
-  }
   // Pick the heaviest supported effort we model, else the first advertised.
   for (final e in ReasoningEffort.values.reversed) {
     if (normalized.contains(e.apiValue)) return e;

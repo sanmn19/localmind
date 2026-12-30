@@ -895,6 +895,23 @@ class ServerApiService {
       if (id.isEmpty) continue;
       final api = item['api']?.toString();
       if (api != null && api != 'chat') continue;
+      final reasoningField = item['reasoning'];
+      final reasoning = reasoningField is Map ? reasoningField : null;
+      final supportedEffortsRaw = reasoning?['supported_efforts'];
+      final supportedEfforts = supportedEffortsRaw is List
+          ? supportedEffortsRaw
+                .map((e) => _normalizeReasoningEffortToken(e.toString()))
+                .where((e) => e.isNotEmpty)
+                .toList(growable: false)
+          : null;
+      final supportedReasoningEfforts =
+          supportedEfforts != null && supportedEfforts.isNotEmpty
+          ? supportedEfforts
+          : null;
+      final defaultEffort = reasoning?['default_effort']?.toString().trim();
+      final supportsReasoning =
+          item['supports_reasoning'] == true ||
+          supportedReasoningEfforts != null;
       models.add(
         ModelInfo(
           id: id,
@@ -904,8 +921,13 @@ class ServerApiService {
           serverType: server.type,
           serverId: server.id,
           supportsVision: item['supports_vision'] == true,
-          supportsReasoning: item['supports_reasoning'] == true,
+          supportsReasoning: supportsReasoning,
           supportsToolUse: item['supports_tool_calling'] == true,
+          supportedReasoningEfforts: supportedReasoningEfforts,
+          defaultReasoningEffort: defaultEffort == null || defaultEffort.isEmpty
+              ? null
+              : _normalizeReasoningEffortToken(defaultEffort),
+          reasoningMandatory: reasoning?['mandatory'] == true,
           inputPricePerMillion: _openRouterPricePerMillion(item['input_price']),
           outputPricePerMillion: _openRouterPricePerMillion(
             item['output_price'],
@@ -914,6 +936,15 @@ class ServerApiService {
       );
     }
     return models;
+  }
+
+  String _normalizeReasoningEffortToken(String value) {
+    final normalized = value.trim().toLowerCase();
+    return switch (normalized) {
+      'min' || 'minimum' => 'minimal',
+      'none' || 'disabled' => 'off',
+      _ => normalized,
+    };
   }
 
   String _formatModelName(String id) {

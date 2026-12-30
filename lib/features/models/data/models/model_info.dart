@@ -35,6 +35,16 @@ class ModelInfo {
   /// `reasoning.default_effort`), e.g. `"medium"`.
   final String? defaultReasoningEffort;
 
+  /// Highest advertised integer effort (rig switcher `reasoning_effort.integer.max`).
+  /// When present and the selected effort is `ReasoningEffort.max`, the request
+  /// sends this integer instead of a string value.
+  final int? reasoningEffortIntegerMax;
+
+  /// Optional wire path for the reasoning effort field (rig switcher
+  /// `reasoning_effort.parameter`, e.g. `chat_template_kwargs.reasoning_effort`).
+  /// Null uses the provider's standard `reasoning_effort` field.
+  final String? reasoningEffortParameter;
+
   /// When true the model cannot run without reasoning (OpenRouter
   /// `reasoning.mandatory`, Ollama GPT-OSS and reasoning-only renderers); the
   /// "Off" toggle should be hidden.
@@ -68,6 +78,8 @@ class ModelInfo {
     this.supportsToolUse = false,
     this.supportedReasoningEfforts,
     this.defaultReasoningEffort,
+    this.reasoningEffortIntegerMax,
+    this.reasoningEffortParameter,
     this.reasoningMandatory = false,
     this.inputPricePerMillion,
     this.outputPricePerMillion,
@@ -168,6 +180,8 @@ class ModelInfo {
     bool? supportsToolUse,
     List<String>? supportedReasoningEfforts,
     String? defaultReasoningEffort,
+    int? reasoningEffortIntegerMax,
+    String? reasoningEffortParameter,
     bool? reasoningMandatory,
     double? inputPricePerMillion,
     double? outputPricePerMillion,
@@ -195,6 +209,10 @@ class ModelInfo {
           supportedReasoningEfforts ?? this.supportedReasoningEfforts,
       defaultReasoningEffort:
           defaultReasoningEffort ?? this.defaultReasoningEffort,
+      reasoningEffortIntegerMax:
+          reasoningEffortIntegerMax ?? this.reasoningEffortIntegerMax,
+      reasoningEffortParameter:
+          reasoningEffortParameter ?? this.reasoningEffortParameter,
       reasoningMandatory: reasoningMandatory ?? this.reasoningMandatory,
       inputPricePerMillion: inputPricePerMillion ?? this.inputPricePerMillion,
       outputPricePerMillion:

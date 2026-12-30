@@ -118,6 +118,7 @@ class SelectedModelNotifier extends Notifier<ModelInfo?> {
   ModelInfo? build() => null;
 
   void setModel(ModelInfo? model) {
+    final previous = state;
     state = model;
     if (model != null) {
       if (model.serverType == ServerType.onDevice) {
@@ -138,7 +139,11 @@ class SelectedModelNotifier extends Notifier<ModelInfo?> {
           }
         }
       }
-      _normalizeReasoningForModel(model);
+      final modelChanged =
+          previous == null ||
+          previous.id != model.id ||
+          previous.serverId != model.serverId;
+      _normalizeReasoningForModel(model, preferMax: modelChanged);
     }
   }
 
@@ -146,18 +151,26 @@ class SelectedModelNotifier extends Notifier<ModelInfo?> {
   /// supports, so the next request never carries an invalid `reasoning_effort`
   /// (e.g. `low` for a model that only advertises `high`). Also forces
   /// reasoning on for mandatory-reasoning models, since they can't run with
-  /// it disabled.
-  void _normalizeReasoningForModel(ModelInfo model) {
+  /// it disabled. A newly selected model defaults to the heaviest effort it
+  /// advertises; re-setting the same model keeps the user's manual choice.
+  void _normalizeReasoningForModel(ModelInfo model, {bool preferMax = false}) {
     final reasoning = ref.read(chatReasoningConfigProvider);
     final notifier = ref.read(chatReasoningConfigProvider.notifier);
     if (model.reasoningMandatory && !reasoning.enabled) {
       notifier.setEnabled(true);
     }
     final supported = model.supportedReasoningEfforts;
-    if (supported == null || supported.isEmpty) return;
+    if (supported == null || supported.isEmpty) {
+      if (preferMax) notifier.setEffort(maxEffortForModel(supported));
+      return;
+    }
     // Binary on/off models have no granular choice; leave the effort alone
     // (the request layer sends literal "on").
     if (!hasGranularReasoningChoice(supported)) return;
+    if (preferMax) {
+      notifier.setEffort(maxEffortForModel(supported));
+      return;
+    }
     final normalized = supported.map((e) => e.trim().toLowerCase()).toSet();
     if (!normalized.contains(reasoning.effort.apiValue)) {
       notifier.setEffort(resolveEffortForModel(model, reasoning.effort));

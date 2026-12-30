@@ -1517,18 +1517,66 @@ class OpenRouterChatService implements ChatService {
   }
 }
 
-/// Applies the standard OpenAI-compatible `reasoning_effort` field. Avoid
-/// broadcasting provider-specific aliases because strict compatible servers
-/// reject unknown request keys.
+/// Applies the standard OpenAI-compatible `reasoning_effort` field, or a
+/// provider-advertised parameter path (e.g. rig
+/// `chat_template_kwargs.reasoning_effort`) when present. Avoid broadcasting
+/// provider-specific aliases because strict compatible servers reject unknown
+/// request keys.
 void _applyOpenAICompatibleReasoningControl(
   Map<String, dynamic> body,
   ChatParameters params,
 ) {
+  final path = params.reasoningEffortParameter?.trim();
   if (params.reasoningEnabled == false) {
-    body['reasoning_effort'] = 'none';
+    _setReasoningEffortValue(body, path, 'none');
   } else if (params.reasoningEnabled == true) {
-    body['reasoning_effort'] = params.reasoningEffort.apiValue;
+    final effort = params.reasoningEffort;
+    // When the provider advertises an integer range and the user picked the
+    // maximum effort, prefer the integer maximum over the string "max".
+    final Object value =
+        effort == ReasoningEffort.max &&
+            params.reasoningEffortIntegerMax != null
+        ? params.reasoningEffortIntegerMax!
+        : effort.apiValue;
+    _setReasoningEffortValue(body, path, value);
   }
+}
+
+void _setReasoningEffortValue(
+  Map<String, dynamic> body,
+  String? path,
+  Object value,
+) {
+  if (path == null || path.isEmpty || path == 'reasoning_effort') {
+    body['reasoning_effort'] = value;
+    return;
+  }
+  final parts = path
+      .split('.')
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty)
+      .toList(growable: false);
+  if (parts.isEmpty) {
+    body['reasoning_effort'] = value;
+    return;
+  }
+  var current = body;
+  for (var i = 0; i < parts.length - 1; i++) {
+    final part = parts[i];
+    final existing = current[part];
+    if (existing is Map<String, dynamic>) {
+      current = existing;
+    } else if (existing is Map) {
+      final copy = Map<String, dynamic>.from(existing);
+      current[part] = copy;
+      current = copy;
+    } else {
+      final nested = <String, dynamic>{};
+      current[part] = nested;
+      current = nested;
+    }
+  }
+  current[parts.last] = value;
 }
 
 /// OpenRouter defines a `reasoning` object. Use that object alone instead of

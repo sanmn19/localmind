@@ -17,31 +17,81 @@ List<ModelInfo> mergeManualModels(
   List<RigModelEntry>? roster,
   bool detectionFailed = false,
 }) {
-  final seen = detected.map((model) => model.id).toSet();
-  final merged = <ModelInfo>[...detected];
+  final seen = <String>{};
+  final merged = <ModelInfo>[];
+  for (final model in detected) {
+    if (!seen.add(model.id)) continue;
+    merged.add(_withRosterCapabilities(model, _rosterMatch(roster, model.id)));
+  }
 
   for (final entry in manual) {
     final id = entry.modelId.trim();
     if (id.isEmpty || !seen.add(id)) continue;
     final name = (entry.displayName ?? '').trim();
-    merged.add(
-      ModelInfo(
-        id: id,
-        name: name.isEmpty ? id : name,
-        serverType: serverType,
-        serverId: serverId,
-        status: ModelStatus.unloaded,
-        availability: _availabilityFor(
-          id,
-          detectionFailed: detectionFailed,
-          rosterConfigured: rosterConfigured,
-          roster: roster,
-        ),
+    final base = ModelInfo(
+      id: id,
+      name: name.isEmpty ? id : name,
+      serverType: serverType,
+      serverId: serverId,
+      status: ModelStatus.unloaded,
+      availability: _availabilityFor(
+        id,
+        detectionFailed: detectionFailed,
+        rosterConfigured: rosterConfigured,
+        roster: roster,
       ),
     );
+    merged.add(_withRosterCapabilities(base, _rosterMatch(roster, id)));
   }
 
   return merged;
+}
+
+RigModelEntry? _rosterMatch(List<RigModelEntry>? roster, String modelId) {
+  if (roster == null || roster.isEmpty) return null;
+  final matches = roster
+      .where((entry) => entry.servedModelName.trim() == modelId)
+      .toList(growable: false);
+  if (matches.isEmpty) return null;
+  for (final entry in matches) {
+    if (entry.enabled && entry.active) return entry;
+  }
+  for (final entry in matches) {
+    if (entry.enabled) return entry;
+  }
+  return matches.first;
+}
+
+ModelInfo _withRosterCapabilities(ModelInfo model, RigModelEntry? entry) {
+  final effort = entry?.reasoningEffort;
+  if (effort == null) return model;
+
+  final supported = <String>[];
+  for (final value in effort.stringValues) {
+    final normalized = value.trim().toLowerCase();
+    if (normalized.isNotEmpty && !supported.contains(normalized)) {
+      supported.add(normalized);
+    }
+  }
+  if (effort.integerMax != null && !supported.contains('max')) {
+    supported.add('max');
+  }
+  final supportsOff =
+      supported.contains('off') ||
+      supported.contains('none') ||
+      supported.contains('disabled');
+  final defaultEffort = effort.defaultValue?.toString().trim();
+
+  return model.copyWith(
+    supportsReasoning: true,
+    supportedReasoningEfforts: supported.isEmpty ? null : supported,
+    defaultReasoningEffort: defaultEffort == null || defaultEffort.isEmpty
+        ? null
+        : defaultEffort,
+    reasoningEffortIntegerMax: effort.integerMax,
+    reasoningEffortParameter: effort.parameter,
+    reasoningMandatory: !supportsOff,
+  );
 }
 
 ModelAvailability _availabilityFor(

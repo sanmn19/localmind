@@ -104,5 +104,7 @@ final chatParamsProvider = Provider<ChatParameters>((ref) {
     ),
     reasoningAllowedOptions: selectedModel?.supportedReasoningEfforts,
     reasoningDefaultOption: selectedModel?.defaultReasoningEffort,
+    reasoningEffortIntegerMax: selectedModel?.reasoningEffortIntegerMax,
+    reasoningEffortParameter: selectedModel?.reasoningEffortParameter,
   );
 });
