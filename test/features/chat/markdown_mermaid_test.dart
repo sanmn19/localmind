@@ -107,6 +107,40 @@ void main() {
     expect(find.byType(MermaidView), findsNothing);
   });
 
+  testWidgets('pinching the preview zooms in place without opening fullscreen', (
+    tester,
+  ) async {
+    await pumpMarkdown(
+      tester,
+      '```mermaid\nflowchart TD\n  A[Start] --> B{Works?}\n  B -->|Yes| C[Ship it]\n```',
+    );
+    await tester.pump();
+
+    final zoomFinder = find.byKey(const ValueKey('mermaid_diagram_zoom'));
+    final center = tester.getCenter(zoomFinder);
+    final first = await tester.startGesture(
+      center - const Offset(20, 0),
+      pointer: 1,
+    );
+    final second = await tester.startGesture(
+      center + const Offset(20, 0),
+      pointer: 2,
+    );
+    await tester.pump();
+    await first.moveTo(center - const Offset(80, 0));
+    await second.moveTo(center + const Offset(80, 0));
+    await tester.pump();
+    await first.up();
+    await second.up();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MermaidView), findsNothing);
+    final viewer = tester.widget<InteractiveViewer>(zoomFinder);
+    final scale = viewer.transformationController!.value.getMaxScaleOnAxis();
+    expect(scale, greaterThan(1.0));
+    expect(viewer.panEnabled, isTrue);
+  });
+
   testWidgets('copy button copies the mermaid source', (tester) async {
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

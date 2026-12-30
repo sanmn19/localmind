@@ -139,23 +139,113 @@ class MarkdownMermaidBlock extends StatelessWidget {
             child: Container(
               constraints: const BoxConstraints(maxHeight: 300),
               padding: const EdgeInsets.all(12),
-              alignment: Alignment.center,
-              child: FittedBox(
-                fit: BoxFit.contain,
-                child: MermaidDiagram(
-                  source: _source,
-                  theme: _mermaidTheme,
-                  errorBuilder: (context, error) => _MermaidErrorBody(
-                    source: _source,
-                    error: error,
-                    isDark: isDark,
-                  ),
-                ),
+              child: _MermaidPreview(
+                source: _source,
+                theme: _mermaidTheme,
+                isDark: isDark,
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// In-chat diagram preview with pinch-to-zoom and pan once zoomed. At the
+/// fitted scale one-finger drags fall through to the chat scroll view; after
+/// pinching in, dragging pans the enlarged diagram until it is pinched back
+/// to fit.
+class _MermaidPreview extends StatefulWidget {
+  const _MermaidPreview({
+    required this.source,
+    required this.theme,
+    required this.isDark,
+  });
+
+  final String source;
+  final MermaidTheme theme;
+  final bool isDark;
+
+  @override
+  State<_MermaidPreview> createState() => _MermaidPreviewState();
+}
+
+class _MermaidPreviewState extends State<_MermaidPreview> {
+  final TransformationController _transformationController =
+      TransformationController();
+  Size? _sceneSize;
+  bool _zoomed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _transformationController.addListener(_handleTransformChanged);
+  }
+
+  @override
+  void dispose() {
+    _transformationController.removeListener(_handleTransformChanged);
+    _transformationController.dispose();
+    super.dispose();
+  }
+
+  void _handleTransformChanged() {
+    final zoomed = _transformationController.value.getMaxScaleOnAxis() > 1.01;
+    if (zoomed != _zoomed && mounted) {
+      setState(() => _zoomed = zoomed);
+    }
+  }
+
+  void _handleSceneChanged(RenderScene scene) {
+    final width = scene.size.width;
+    final height = scene.size.height;
+    if (width <= 0 || height <= 0) return;
+    final next = Size(width, height);
+    if (next == _sceneSize || !mounted) return;
+    setState(() => _sceneSize = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        final scene = _sceneSize;
+        final double height;
+        if (scene != null && scene.width > 0 && scene.height > 0) {
+          height = (maxWidth * scene.height / scene.width).clamp(72.0, 276.0);
+        } else {
+          // First frame before Mermaid reports the laid-out scene size.
+          height = (maxWidth * 0.5).clamp(120.0, 240.0);
+        }
+        return SizedBox(
+          width: maxWidth,
+          height: height,
+          child: InteractiveViewer(
+            key: const ValueKey('mermaid_diagram_zoom'),
+            transformationController: _transformationController,
+            minScale: 1.0,
+            maxScale: 5.0,
+            panEnabled: _zoomed,
+            scaleEnabled: true,
+            clipBehavior: Clip.hardEdge,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: MermaidDiagram(
+                source: widget.source,
+                theme: widget.theme,
+                onSceneChanged: _handleSceneChanged,
+                errorBuilder: (context, error) => _MermaidErrorBody(
+                  source: widget.source,
+                  error: error,
+                  isDark: widget.isDark,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
