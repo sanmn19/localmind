@@ -622,6 +622,7 @@ class _CardRow extends StatelessWidget {
               content: content,
               isDark: theme.brightness == Brightness.dark,
               selectable: false,
+              allowMermaidFullscreen: false,
               // Overlay-engine contract: the card has NO url_launcher
               // (plugins auto-registration off) and must never launch app
               // surfaces from a floating window — links render styled but
