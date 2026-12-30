@@ -14,7 +14,6 @@ import '../../../core/providers/app_providers.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/services/android_assistant_service.dart';
 import '../../../core/services/app_haptics.dart';
-import '../../../core/services/crash_report_service.dart';
 import '../../../core/services/device_tools_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/system_insets.dart';
@@ -519,12 +518,6 @@ class _SettingsViewsState extends ConsumerState<SettingsViews> {
           label: l10n.star_on_github,
           external: true,
           onPressed: () => _openRepository(context),
-        ),
-        _SectionActionButton(
-          icon: HugeIcons.strokeRoundedAlertCircle,
-          label: l10n.report_a_problem,
-          external: true,
-          onPressed: () => _openFeedbackIssue(context),
         ),
       ],
     );
@@ -3148,33 +3141,4 @@ Color _outlineColor(BuildContext context, {double alpha = 0.6}) {
 
 Color _mutedColor(BuildContext context) {
   return ShadTheme.of(context).colorScheme.mutedForeground;
-}
-
-Future<void> _openFeedbackIssue(BuildContext context) async {
-  final uri = CrashReportService.instance.buildFeedbackIssueUrl();
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  final l10n = AppLocalizations.of(context);
-  try {
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && messenger != null) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            l10n?.could_not_open_github ??
-                'Could not open GitHub. Please try again later.',
-          ),
-        ),
-      );
-    }
-  } catch (e) {
-    if (messenger != null) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            l10n?.failed_to_open_url(e.toString()) ?? 'Failed to open URL: $e',
-          ),
-        ),
-      );
-    }
-  }
 }

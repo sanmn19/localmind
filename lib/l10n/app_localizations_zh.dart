@@ -816,27 +816,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get history_missing_desc => '此聊天中的消息已被删除，或历史记录已损坏。';
 
   @override
-  String get technical_details => '技术细节';
-
-  @override
-  String get last_error => '上次错误:';
-
-  @override
-  String get copy_info => '复制信息';
-
-  @override
-  String get conversation_id => '对话 ID';
-
-  @override
-  String get created_at => '创建于';
-
-  @override
-  String get expected_messages => '预期消息';
-
-  @override
-  String get debug_dialog_desc => '用以帮助识别同步问题的诊断信息。';
-
-  @override
   String get chat_input_hint => '问任何问题';
 
   @override
@@ -3036,34 +3015,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloud_sync_passphrase_mismatch => '密码短语不匹配';
 
   @override
-  String get crash_report_title => '出了点问题';
-
-  @override
-  String get crash_report_stack_trace => '堆栈跟踪';
-
-  @override
-  String get crash_report_tap_to_expand => '点击展开';
-
-  @override
-  String get crash_report_button => '报告此崩溃';
-
-  @override
-  String get crash_try_again => '重试';
-
-  @override
-  String get crash_report_empty_stack => '<空>';
-
-  @override
-  String get crash_report_disclaimer =>
-      '报告将打开已预填诊断信息的 GitHub。由您掌控 — 不会自动提交任何内容。请在提交前检查并删除敏感内容。';
-
-  @override
-  String get crash_report_copied => '已复制到剪贴板';
-
-  @override
-  String get report_a_problem => '报告问题';
-
-  @override
   String get rename_folder => '重命名文件夹';
 
   @override
@@ -4776,27 +4727,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get history_missing_desc => '此對話中的訊息已被刪除，或歷史紀錄已損壞。';
-
-  @override
-  String get technical_details => '技術細節';
-
-  @override
-  String get last_error => '上次錯誤:';
-
-  @override
-  String get copy_info => '複製資訊';
-
-  @override
-  String get conversation_id => '對話 ID';
-
-  @override
-  String get created_at => '建立於';
-
-  @override
-  String get expected_messages => '預期訊息';
-
-  @override
-  String get debug_dialog_desc => '用以協助識別同步問題的診斷資訊。';
 
   @override
   String get chat_input_hint => '詢問任何問題';
@@ -6887,34 +6817,6 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get cloud_sync_passphrase_mismatch => '密碼片語不相符';
-
-  @override
-  String get crash_report_title => '出了點問題';
-
-  @override
-  String get crash_report_stack_trace => '堆疊追蹤';
-
-  @override
-  String get crash_report_tap_to_expand => '點擊展開';
-
-  @override
-  String get crash_report_button => '回報此當機';
-
-  @override
-  String get crash_try_again => '重試';
-
-  @override
-  String get crash_report_empty_stack => '<空>';
-
-  @override
-  String get crash_report_disclaimer =>
-      '回報將開啟已預先填入診斷資訊的 GitHub。由您掌控 — 不會自動提交任何內容。請在提交前檢查並移除敏感內容。';
-
-  @override
-  String get crash_report_copied => '已複製到剪貼簿';
-
-  @override
-  String get report_a_problem => '回報問題';
 
   @override
   String get rename_folder => '重新命名資料夾';

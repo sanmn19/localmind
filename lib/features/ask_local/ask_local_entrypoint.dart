@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:localmind/core/logger/app_logger.dart';
 import 'package:localmind/core/providers/app_providers.dart';
@@ -38,28 +37,7 @@ import 'package:localmind/l10n/app_localizations.dart';
 /// `main.dart` declares the pragma'd `askLocalCardMain` that delegates here.
 void runAskLocalCardMain() {
   WidgetsFlutterBinding.ensureInitialized();
-  // ignore: avoid_print
-  print('DBG askLocalCardMain: entrypoint reached');
-  _runCardFrameProbe();
   unawaited(_bootAskLocalCard());
-}
-
-/// TEMP diagnostics: frame-pump telemetry for the overlay typing issue —
-/// distinguishes "IME updates arrive but frames don't render" (chunky text)
-/// from an input-connection stall. Remove once typing is verified on device.
-void _runCardFrameProbe() {
-  var frames = 0;
-  var last = DateTime.now();
-  SchedulerBinding.instance.addTimingsCallback((timings) {
-    frames += timings.length;
-    final now = DateTime.now();
-    if (now.difference(last).inMilliseconds >= 1000) {
-      // ignore: avoid_print
-      print('DBG card frames: $frames in the last second');
-      frames = 0;
-      last = now;
-    }
-  });
 }
 
 Future<void> _bootAskLocalCard() async {
@@ -76,8 +54,6 @@ Future<void> _bootAskLocalCard() async {
     ),
   );
   runApp(const _AskLocalCardProgressPlaceholder());
-  // ignore: avoid_print
-  print('DBG askLocalCardMain: placeholder runApp done');
   unawaited(director.injectInitial(channel));
 }
 
@@ -153,8 +129,6 @@ class CardBootDirector {
     AskLocalCardDelivery? delivery;
     for (var round = 0; round < 4; round++) {
       delivery = await channel.requestInitialPayload();
-      // ignore: avoid_print
-      print('DBG card boot: round $round delivery=${delivery != null}');
       if (delivery != null) break;
       await Future<void>.delayed(const Duration(milliseconds: 400));
     }
@@ -221,12 +195,8 @@ class CardBootDirector {
       // boot failure (rethrown below through [apply]'s typed banner) — the
       // card would otherwise silently run with NO history persistence, which
       // is worse than an honest typed error + a retry on the next delivery.
-      // ignore: avoid_print
-      print('DBG card boot: attaching store at ${bootstrap.storeDir}');
       db = await (attachAt ?? ObjectBoxStore.attachAsSecondaryIsolateAt)
           .call(bootstrap.storeDir);
-      // ignore: avoid_print
-      print('DBG card boot: store attached');
       try {
         if (bootstrap.settingsJson.isNotEmpty) {
           settings = AppSettings.fromJson(bootstrap.settingsJson);
@@ -236,8 +206,6 @@ class CardBootDirector {
       }
     }
 
-    // ignore: avoid_print
-    print('DBG card boot: building container');
     _container = ProviderContainer(
       overrides: [
         if (db != null) databaseProvider.overrideWithValue(db),
@@ -263,8 +231,6 @@ class CardBootDirector {
       container: _container!,
       child: const AskLocalCardApp(),
     ));
-    // ignore: avoid_print
-    print('DBG card boot: real card shown');
     return _container!;
   }
 

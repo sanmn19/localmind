@@ -234,15 +234,9 @@ class AskLocalMainChannel {
   ) async {
     switch (call.method) {
       case AskLocalRequestPayload.askLocalRequestArrivedMethod:
-        // ignore: avoid_print
-        print('DBG askLocalRequestArrived: args=${call.arguments}');
         final payload = AskLocalRequestPayload.fromMap(call.arguments);
-        // ignore: avoid_print
-        print('DBG askLocalRequestArrived: decoded=${payload != null}');
         if (payload == null) return true;
         final opened = await _openWithEnvelope(payload, container);
-        // ignore: avoid_print
-        print('DBG askLocalRequestArrived: opened=$opened');
         // Truthy ack clears Kotlin's stash; null keeps it for the pull.
         return opened ? true : null;
       case AskLocalCardBootstrapKeys.executeToolMainMethod:

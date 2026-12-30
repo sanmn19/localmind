@@ -220,8 +220,6 @@ class AskLocalCardNotifier extends Notifier<AskLocalCardState> {
     // Dedupe: the same delivery re-pushed while live is an exact no-op —
     // EXCEPT a forced re-anchor (window re-mount after minimize), which
     // must rebuild + resize the fresh view even for the same id.
-    // ignore: avoid_print
-    print('DBG card apply: force=$forceReanchor id=${delivery.deliveryId} last=$_lastDeliveryId');
     if (!forceReanchor && delivery.deliveryId == _lastDeliveryId) return;
     _lastDeliveryId = delivery.deliveryId;
     if (state.isStreaming) {

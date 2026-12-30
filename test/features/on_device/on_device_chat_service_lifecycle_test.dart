@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_gemma/flutter_gemma.dart' as gemma;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
-import 'package:localmind/core/services/crash_report_service.dart';
 import 'package:localmind/features/chat/data/chat_api_error.dart';
 import 'package:localmind/features/chat/data/chat_service.dart';
 import 'package:localmind/features/chat/data/models/chat_parameters.dart';
@@ -19,14 +18,12 @@ void main() {
   late OnDeviceChatService chatService;
 
   setUp(() {
-    CrashReportService.instance.resetForTesting();
     inferenceService = _FakeInferenceService();
     chatService = OnDeviceChatService(inferenceService);
   });
 
   tearDown(() {
     chatService.dispose();
-    CrashReportService.instance.resetForTesting();
   });
 
   test(
@@ -686,7 +683,7 @@ void main() {
     );
   });
 
-  test('handled inference errors do not activate crash reporting', () async {
+  test('handled inference errors surface an error response', () async {
     final responses = <ChatResponse>[];
     final done = chatService
         .sendMessage(
@@ -713,7 +710,6 @@ void main() {
       responses.any((response) => response.type == ChatResponseType.error),
       isTrue,
     );
-    expect(CrashReportService.instance.currentCrash.value, isNull);
   });
 
   test(

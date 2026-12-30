@@ -116,8 +116,6 @@ class AskLocalCardChannel {
         case AskLocalCardBootstrapKeys.payloadUpdateCardMethod:
           final force = call.arguments is Map &&
               call.arguments['forceReanchor'] == true;
-          // ignore: avoid_print
-          print('DBG card channel: payloadUpdate force=$force');
           final delivery = AskLocalCardDelivery.fromMap(call.arguments);
           if (delivery != null) onPayloadUpdate(delivery, force);
           return null;

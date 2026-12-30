@@ -77,8 +77,6 @@ class MessageArea extends ConsumerWidget {
 
     if (messages.isEmpty && activeConversation != null) {
       return CorruptedChatState(
-        conversation: activeConversation!,
-        errorMessage: errorMessage,
         onStartNewChat: () =>
             ref.read(chatProvider.notifier).startNewConversation(),
       );

@@ -840,28 +840,6 @@ class AppLocalizationsPt extends AppLocalizations {
       'As mensagens neste bate-papo foram excluídas ou o registro do histórico está corrompido.';
 
   @override
-  String get technical_details => 'Detalhes técnicos';
-
-  @override
-  String get last_error => 'Último erro:';
-
-  @override
-  String get copy_info => 'Copiar informações';
-
-  @override
-  String get conversation_id => 'ID da conversa';
-
-  @override
-  String get created_at => 'Criado em';
-
-  @override
-  String get expected_messages => 'Mensagens esperadas';
-
-  @override
-  String get debug_dialog_desc =>
-      'Informações de diagnóstico para ajudar a identificar problemas de sincronização.';
-
-  @override
   String get chat_input_hint => 'Pergunte qualquer coisa';
 
   @override
@@ -3147,34 +3125,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get cloud_sync_passphrase_mismatch => 'As senhas não correspondem';
-
-  @override
-  String get crash_report_title => 'Algo deu errado';
-
-  @override
-  String get crash_report_stack_trace => 'Rastreamento de pilha';
-
-  @override
-  String get crash_report_tap_to_expand => 'Toque para expandir';
-
-  @override
-  String get crash_report_button => 'Denunciar esta falha';
-
-  @override
-  String get crash_try_again => 'Tente novamente';
-
-  @override
-  String get crash_report_empty_stack => '<vazio>';
-
-  @override
-  String get crash_report_disclaimer =>
-      'Os relatórios abrem o GitHub com diagnósticos pré-preenchidos. Você permanece no controle — nada é enviado automaticamente. Revise e remova qualquer conteúdo sensível antes de enviar.';
-
-  @override
-  String get crash_report_copied => 'Copiado para a área de transferência';
-
-  @override
-  String get report_a_problem => 'Informar um problema';
 
   @override
   String get rename_folder => 'Renomear pasta';

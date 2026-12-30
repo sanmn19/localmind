@@ -837,28 +837,6 @@ class AppLocalizationsAr extends AppLocalizations {
       'إما أن رسائل هذه المحادثة قد حُذفت أو أن سجل المحادثة تالف.';
 
   @override
-  String get technical_details => 'التفاصيل التقنية';
-
-  @override
-  String get last_error => 'آخر خطأ:';
-
-  @override
-  String get copy_info => 'نسخ المعلومات';
-
-  @override
-  String get conversation_id => 'معرف المحادثة';
-
-  @override
-  String get created_at => 'تاريخ الإنشاء';
-
-  @override
-  String get expected_messages => 'الرسائل المتوقعة';
-
-  @override
-  String get debug_dialog_desc =>
-      'معلومات تشخيصية للمساعدة في تحديد مشاكل المزامنة.';
-
-  @override
   String get chat_input_hint => 'اسأل أي شيء';
 
   @override
@@ -3103,34 +3081,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get cloud_sync_passphrase_mismatch => 'عبارتا المرور غير متطابقتين';
-
-  @override
-  String get crash_report_title => 'حدث خطأ ما';
-
-  @override
-  String get crash_report_stack_trace => 'تتبع المكدس';
-
-  @override
-  String get crash_report_tap_to_expand => 'اضغط للتوسيع';
-
-  @override
-  String get crash_report_button => 'الإبلاغ عن هذا العطل';
-
-  @override
-  String get crash_try_again => 'المحاولة مرة أخرى';
-
-  @override
-  String get crash_report_empty_stack => '<فارغ>';
-
-  @override
-  String get crash_report_disclaimer =>
-      'يفتح الإبلاغ GitHub مع بيانات التشخيص مملوءة مسبقًا. أنت المسؤول — لا يتم إرسال أي شيء تلقائيًا. يرجى المراجعة وإزالة أي محتوى حساس قبل الإرسال.';
-
-  @override
-  String get crash_report_copied => 'تم النسخ إلى الحافظة';
-
-  @override
-  String get report_a_problem => 'الإبلاغ عن مشكلة';
 
   @override
   String get rename_folder => 'إعادة تسمية المجلد';

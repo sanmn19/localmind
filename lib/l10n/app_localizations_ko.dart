@@ -825,27 +825,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get history_missing_desc => '이 채팅의 메시지가 삭제되었거나 기록 기록이 손상되었습니다.';
 
   @override
-  String get technical_details => '기술적인 세부사항';
-
-  @override
-  String get last_error => '마지막 오류:';
-
-  @override
-  String get copy_info => '정보 복사';
-
-  @override
-  String get conversation_id => '대화 ID';
-
-  @override
-  String get created_at => '생성 날짜';
-
-  @override
-  String get expected_messages => '예상되는 메시지';
-
-  @override
-  String get debug_dialog_desc => '동기화 문제를 식별하는 데 도움이 되는 진단 정보입니다.';
-
-  @override
   String get chat_input_hint => '무엇이든 물어보세요';
 
   @override
@@ -3044,34 +3023,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get cloud_sync_passphrase_mismatch => '암호가 일치하지 않습니다.';
-
-  @override
-  String get crash_report_title => '문제가 발생했습니다.';
-
-  @override
-  String get crash_report_stack_trace => '스택 추적';
-
-  @override
-  String get crash_report_tap_to_expand => '펼치려면 탭하세요.';
-
-  @override
-  String get crash_report_button => '충돌 신고';
-
-  @override
-  String get crash_try_again => '다시 시도하세요';
-
-  @override
-  String get crash_report_empty_stack => '<비어있음>';
-
-  @override
-  String get crash_report_disclaimer =>
-      '보고를 수행하면 진단이 미리 입력된 GitHub가 열립니다. 귀하가 직접 제어할 수 있습니다. 아무것도 자동으로 제출되지 않습니다. 제출하기 전에 민감한 콘텐츠를 검토하고 삭제하시기 바랍니다.';
-
-  @override
-  String get crash_report_copied => '클립보드에 복사됨';
-
-  @override
-  String get report_a_problem => '문제 신고';
 
   @override
   String get rename_folder => '폴더 이름 바꾸기';
