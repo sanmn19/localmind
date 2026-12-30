@@ -360,6 +360,15 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// What Back does when a page of the shell intercepts it. Reads live
   /// state so [ShellBackPolicy] can hand out this same tear-off every build.
   void _handleBack() {
+    // The soft keyboard is the first thing Back should dismiss: navigating
+    // away or starting a new chat while the user is just trying to hide the
+    // keyboard feels like losing their place.
+    final keyboardVisible =
+        (MediaQuery.maybeOf(context)?.viewInsets.bottom ?? 0) > 0;
+    if (keyboardVisible) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      return;
+    }
     final override = ShellBackOverride.read(context);
     if (override != null) {
       override();
@@ -412,11 +421,15 @@ class _AppShellState extends ConsumerState<AppShell> {
     final isDark = theme.brightness == Brightness.dark;
     _hasActiveChat = ref.watch(conv.activeConversationProvider) != null;
     final hasOverride = ShellBackOverride.maybeOf(context) != null;
+    final keyboardVisible =
+        (MediaQuery.maybeOf(context)?.viewInsets.bottom ?? 0) > 0;
 
     // On the empty home screen with the drawer closed, Back is left to the
-    // OS so it leaves the app (with the predictive-back animation).
+    // OS so it leaves the app (with the predictive-back animation). While
+    // the soft keyboard is visible, the app claims Back so it can dismiss
+    // the keyboard first.
     final shellChild = ShellBackPolicy(
-      interceptsAll: hasOverride || _isDrawerOpen,
+      interceptsAll: hasOverride || _isDrawerOpen || keyboardVisible,
       interceptsRoot: !_isHome || _hasActiveChat,
       onBack: _handleBack,
       child: widget.child,

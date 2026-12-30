@@ -189,6 +189,50 @@ void main() {
     expect(overrideCalls, 1);
     expect(exitedApp(), isFalse);
   });
+
+  testWidgets('back with the keyboard up hides it instead of leaving', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+
+    // The keyboard makes the shell claim Back even on an empty home page.
+    expect(frameworkHandlesBack(), isTrue);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+
+    expect(exitedApp(), isFalse);
+    expect(find.text('Home'), findsOneWidget);
+  });
+
+  testWidgets('back with the keyboard up does not pop a pushed screen', (
+    tester,
+  ) async {
+    await pumpShell(tester, location: AppRoutes.ttsModels);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    expect(frameworkHandlesBack(), isTrue);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text('TTS models'), findsOneWidget);
+    expect(exitedApp(), isFalse);
+
+    // Once the keyboard is gone, Back navigates normally again.
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(frameworkHandlesBack(), isTrue);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Home'), findsOneWidget);
+    expect(exitedApp(), isFalse);
+  });
 }
 
 class _StubChatNotifier extends ChatNotifier {
