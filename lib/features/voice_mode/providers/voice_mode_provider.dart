@@ -250,12 +250,52 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     );
   }
 
+  /// Stop capturing speech while the user types instead. Keeps the session
+  /// alive (and any pending assistant screenshot attached) so a typed send
+  /// uses the same send path as a voice turn. Focusing the text field calls
+  /// this so speech can't auto-send while the keyboard is open.
+  Future<void> pauseListeningForTyping() async {
+    if (!_active || !ref.mounted) return;
+    if (state.phase == VoiceModePhase.processing ||
+        state.phase == VoiceModePhase.sent) {
+      return;
+    }
+    _listenAttempt++;
+    _isSendingTranscript = false;
+
+    try {
+      await ref.read(sttProvider.notifier).cancelListening();
+    } catch (e) {
+      Log.error('Voice mode STT cancel error: $e');
+    }
+    // Release the microphone-typed foreground service once capture stops.
+    try {
+      await ref.read(chatBackgroundServiceProvider).stopMic();
+    } catch (e) {
+      Log.error('Voice mode mic service stop error: $e');
+    }
+    if (!_active || !ref.mounted) return;
+    // A fast submit may already have moved the session to processing/sent
+    // while the cancel/stop awaits ran; never clobber that state.
+    if (state.phase == VoiceModePhase.processing ||
+        state.phase == VoiceModePhase.sent) {
+      return;
+    }
+    state = state.copyWith(
+      phase: VoiceModePhase.idle,
+      transcript: '',
+      micLevel: 0,
+      clearError: true,
+    );
+  }
+
   /// Stop listening and hand the composed message (transcript and/or the
   /// assistant's screen snapshot) to the chat. The overlay transitions to
   /// the conversation thread once this runs.
   Future<void> stopListeningAndSend() async {
     if (!_active || !ref.mounted) return;
     _listenAttempt++;
+    _isSendingTranscript = true;
 
     final stt = ref.read(sttProvider.notifier);
     await stt.stopListening();
@@ -265,13 +305,42 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
     await ref.read(chatBackgroundServiceProvider).stopMic();
     if (!_active || !ref.mounted) return;
 
-    final transcript = state.transcript.trim();
+    await _sendTranscript(state.transcript.trim());
+  }
+
+  /// Send a message typed in the overlay instead of spoken. Attaches any
+  /// pending assistant screenshot under the same rules as a voice send.
+  Future<void> sendTypedText(String text) async {
+    if (!_active || !ref.mounted) return;
+    if (state.phase == VoiceModePhase.processing ||
+        state.phase == VoiceModePhase.sent) {
+      return;
+    }
+    final transcript = text.trim();
+    if (transcript.isEmpty && !_hasAttachableScreenshot()) return;
+    if (!_ensureChatTarget()) return;
+    _listenAttempt++;
+    _isSendingTranscript = true;
+
+    final stt = ref.read(sttProvider.notifier);
+    await stt.cancelListening();
+    await ref.read(chatBackgroundServiceProvider).stopMic();
+    if (!_active || !ref.mounted) return;
+
+    await _sendTranscript(transcript);
+  }
+
+  bool _hasAttachableScreenshot() {
+    return _assistantScreenshotPath != null &&
+        !state.excludeScreenshot &&
+        _activeModelSupportsVision();
+  }
+
+  Future<void> _sendTranscript(String transcript) async {
     final attachments = <File>[];
     final screenshot = _assistantScreenshotPath;
-    if (screenshot != null &&
-        !state.excludeScreenshot &&
-        _activeModelSupportsVision()) {
-      attachments.add(File(screenshot));
+    if (_hasAttachableScreenshot()) {
+      attachments.add(File(screenshot!));
       // The snapshot opens its own fresh thread so the conversation starts
       // from the screen the assistant was fired on.
       try {
@@ -300,6 +369,7 @@ class VoiceModeNotifier extends Notifier<VoiceModeState> {
 
     state = state.copyWith(
       phase: VoiceModePhase.processing,
+      transcript: transcript,
       response: '',
       micLevel: 0,
     );
