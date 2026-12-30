@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "marionette": {
-      "command": "marionette_mcp",
-      "args": []
-    }
-  }
-}

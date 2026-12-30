@@ -838,28 +838,6 @@ class AppLocalizationsDe extends AppLocalizations {
       'Either the messages in this chat were deleted or the history record is corrupted.';
 
   @override
-  String get technical_details => 'Technical Details';
-
-  @override
-  String get last_error => 'Last Fehler:';
-
-  @override
-  String get copy_info => 'Copy Info';
-
-  @override
-  String get conversation_id => 'Conversation ID';
-
-  @override
-  String get created_at => 'Created At';
-
-  @override
-  String get expected_messages => 'Expected Messages';
-
-  @override
-  String get debug_dialog_desc =>
-      'Diagnostic information to help identify synchronization issues.';
-
-  @override
   String get chat_input_hint => 'Ask anything';
 
   @override
@@ -3117,34 +3095,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get cloud_sync_passphrase_mismatch => 'Passphrases do not match';
-
-  @override
-  String get crash_report_title => 'Something went wrong';
-
-  @override
-  String get crash_report_stack_trace => 'Stack trace';
-
-  @override
-  String get crash_report_tap_to_expand => 'Tap to expand';
-
-  @override
-  String get crash_report_button => 'Report this crash';
-
-  @override
-  String get crash_try_again => 'Try again';
-
-  @override
-  String get crash_report_empty_stack => '<empty>';
-
-  @override
-  String get crash_report_disclaimer =>
-      'Reporting opens GitHub with diagnostics prefilled. You stay in control — nothing is submitted automatically. Please review and remove any sensitive content before submitting.';
-
-  @override
-  String get crash_report_copied => 'In Zwischenablage kopiert';
-
-  @override
-  String get report_a_problem => 'Problem melden';
 
   @override
   String get rename_folder => 'Ordner umbenennen';

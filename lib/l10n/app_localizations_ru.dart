@@ -844,28 +844,6 @@ class AppLocalizationsRu extends AppLocalizations {
       'Либо сообщения в этом чате были удалены, либо запись истории повреждена.';
 
   @override
-  String get technical_details => 'Технические детали';
-
-  @override
-  String get last_error => 'Последняя ошибка:';
-
-  @override
-  String get copy_info => 'Копировать информацию';
-
-  @override
-  String get conversation_id => 'Идентификатор беседы';
-
-  @override
-  String get created_at => 'Создано в';
-
-  @override
-  String get expected_messages => 'Ожидаемые сообщения';
-
-  @override
-  String get debug_dialog_desc =>
-      'Диагностическая информация, помогающая выявить проблемы синхронизации.';
-
-  @override
   String get chat_input_hint => 'Спроси что-нибудь';
 
   @override
@@ -3132,34 +3110,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get cloud_sync_passphrase_mismatch => 'Пароли не совпадают';
-
-  @override
-  String get crash_report_title => 'Что-то пошло не так';
-
-  @override
-  String get crash_report_stack_trace => 'Трассировка стека';
-
-  @override
-  String get crash_report_tap_to_expand => 'Нажмите, чтобы развернуть';
-
-  @override
-  String get crash_report_button => 'Сообщить об этом сбое';
-
-  @override
-  String get crash_try_again => 'Попробовать снова';
-
-  @override
-  String get crash_report_empty_stack => '<пусто>';
-
-  @override
-  String get crash_report_disclaimer =>
-      'Отчёт откроет GitHub с уже заполненной диагностикой. Контроль остаётся за вами — ничего не отправляется автоматически. Перед отправкой проверьте и удалите конфиденциальные данные.';
-
-  @override
-  String get crash_report_copied => 'Скопировано в буфер обмена';
-
-  @override
-  String get report_a_problem => 'Сообщить о проблеме';
 
   @override
   String get rename_folder => 'Переименовать папку';

@@ -6,7 +6,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter_gemma/flutter_gemma.dart' as gemma;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localmind/core/models/enums.dart';
-import 'package:localmind/core/services/crash_report_service.dart';
 import 'package:localmind/features/chat/data/chat_service.dart';
 import 'package:localmind/features/chat/data/models/chat_parameters.dart';
 import 'package:localmind/features/chat/data/models/message.dart';
@@ -25,7 +24,6 @@ void main() {
   late OnDeviceChatService chatService;
 
   setUp(() async {
-    CrashReportService.instance.resetForTesting();
     tempDir = await Directory.systemTemp.createTemp('attachment_test_');
     inferenceService = _FakeInferenceService();
     chatService = OnDeviceChatService(
@@ -36,7 +34,6 @@ void main() {
 
   tearDown(() async {
     chatService.dispose();
-    CrashReportService.instance.resetForTesting();
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
     }

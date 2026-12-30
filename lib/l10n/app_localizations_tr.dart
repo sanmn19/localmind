@@ -844,28 +844,6 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bu sohbetteki mesajlar silinmiş veya geçmiş kaydı bozulmuş.';
 
   @override
-  String get technical_details => 'Teknik Detaylar';
-
-  @override
-  String get last_error => 'Last Hata:';
-
-  @override
-  String get copy_info => 'Copy Bilgi';
-
-  @override
-  String get conversation_id => 'Sohbet Kimliği (ID)';
-
-  @override
-  String get created_at => 'Oluşturulma Tarihi';
-
-  @override
-  String get expected_messages => 'Beklenen Mesajlar';
-
-  @override
-  String get debug_dialog_desc =>
-      'Eşitleme sorunlarını belirlemeye yardımcı olacak teşhis bilgileri.';
-
-  @override
   String get chat_input_hint => 'İstediğinizi sorun';
 
   @override
@@ -3139,34 +3117,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get cloud_sync_passphrase_mismatch => 'Parolalar eşleşmiyor';
-
-  @override
-  String get crash_report_title => 'Bir şeyler yanlış gitti';
-
-  @override
-  String get crash_report_stack_trace => 'Yığın izleme (Stack trace)';
-
-  @override
-  String get crash_report_tap_to_expand => 'Genişletmek için dokunun';
-
-  @override
-  String get crash_report_button => 'Bu çökmeyi bildir';
-
-  @override
-  String get crash_try_again => 'Tekrar dene';
-
-  @override
-  String get crash_report_empty_stack => '<boş>';
-
-  @override
-  String get crash_report_disclaimer =>
-      'Bildirme işlemi, teşhis bilgileri önceden doldurulmuş olarak GitHub\'ı açar. Kontrol sizdedir — hiçbir şey otomatik olarak gönderilmez. Lütfen göndermeden önce hassas içerikleri gözden geçirin ve kaldırın.';
-
-  @override
-  String get crash_report_copied => 'Panoya kopyalandı';
-
-  @override
-  String get report_a_problem => 'Sorun bildir';
 
   @override
   String get rename_folder => 'Klasörü yeniden adlandır';

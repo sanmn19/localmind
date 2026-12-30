@@ -824,27 +824,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get history_missing_desc => 'このチャットのメッセージが削除されたか、履歴レコードが破損しています。';
 
   @override
-  String get technical_details => '技術的な詳細';
-
-  @override
-  String get last_error => '最後のエラー:';
-
-  @override
-  String get copy_info => '情報をコピー';
-
-  @override
-  String get conversation_id => '会話ID';
-
-  @override
-  String get created_at => '作成日時';
-
-  @override
-  String get expected_messages => '期待されるメッセージ数';
-
-  @override
-  String get debug_dialog_desc => '同期の問題を特定するための診断情報。';
-
-  @override
   String get chat_input_hint => '何でも質問してください';
 
   @override
@@ -3058,34 +3037,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get cloud_sync_passphrase_mismatch => 'パスフレーズが一致しません';
-
-  @override
-  String get crash_report_title => '問題が発生しました';
-
-  @override
-  String get crash_report_stack_trace => 'スタックトレース';
-
-  @override
-  String get crash_report_tap_to_expand => 'タップして展開';
-
-  @override
-  String get crash_report_button => 'このクラッシュを報告';
-
-  @override
-  String get crash_try_again => '再試行';
-
-  @override
-  String get crash_report_empty_stack => '<空>';
-
-  @override
-  String get crash_report_disclaimer =>
-      '報告すると、診断情報があらかじめ入力された状態で GitHub が開きます。自動送信はされません。送信前に機密性の高い内容を削除してください。';
-
-  @override
-  String get crash_report_copied => 'クリップボードにコピーしました';
-
-  @override
-  String get report_a_problem => '問題を報告';
 
   @override
   String get rename_folder => 'フォルダ名を変更';

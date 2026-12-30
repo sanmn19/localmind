@@ -179,47 +179,6 @@ class DataBackupService {
     }).toList();
   }
 
-  /// Local store shape for support reports. Included only in the manual
-  /// conversations export (never in cloud payloads, whose hashes must stay
-  /// stable): it shows whether a missing chat is absent from the database or
-  /// merely hidden/mis-filtered.
-  Map<String, dynamic> _exportStoreDiagnostics(Store store) {
-    final conversations = store.box<ConversationEntity>().getAll();
-    final messages = store.box<MessageEntity>().getAll();
-    final anchors = store.box<ForkAnchorEntity>().getAll();
-    final conversationIds = conversations.map((c) => c.id).toSet();
-    final messageConversationIds = messages
-        .map((m) => m.conversationUid)
-        .whereType<String>()
-        .toSet();
-    return {
-      'exportedAt': DateTime.now().toUtc().toIso8601String(),
-      'conversationCount': conversations.length,
-      'messageCount': messages.length,
-      'conversationIds': conversationIds.toList(),
-      'messagesWithoutConversationRow': messageConversationIds
-          .difference(conversationIds)
-          .toList(),
-      'anchoredForkConversationIds': anchors
-          .map((anchor) => anchor.forkConversationId)
-          .toList(),
-      'hiddenConversations': [
-        for (final c in conversations)
-          if (c.isTemporary || c.isFork || c.isBackground || c.isArchived)
-            {
-              'id': c.id,
-              'title': c.title,
-              'isTemporary': c.isTemporary,
-              'isFork': c.isFork,
-              'isBackground': c.isBackground,
-              'isArchived': c.isArchived,
-              'folderId': c.folderId,
-              'updatedAt': c.updatedAt.toUtc().toIso8601String(),
-            },
-      ],
-    };
-  }
-
   List<Map<String, dynamic>> _conversationFoldersForConversationIds(
     Map<String, dynamic> all,
     Set<String> conversationIds,
@@ -639,9 +598,6 @@ class DataBackupService {
       'savedMessageFolders': all['savedMessageFolders'],
       'conversationFolders': all['conversationFolders'],
       'forkAnchors': all['forkAnchors'],
-      // Manual export only: tells support whether a missing chat is absent
-      // from the store or hidden by a row flag. Ignored on import.
-      'diagnostics': _exportStoreDiagnostics(store),
       // Cloud sync carries the memory graph too. Screen-memory device settings
       // stay out of `settings` so a restore cannot turn screen watching on.
       'memories': all['memories'],

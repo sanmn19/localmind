@@ -504,8 +504,6 @@ class _AskLocalCardState extends ConsumerState<AskLocalCard> {
     final bottom = heightOf(_pinnedBottomKey);
     if (top == 0 || bottom == 0) return; // not laid out yet
     final height = top + transcript + bottom + 8;
-    // ignore: avoid_print
-    print('DBG card resize: top=$top transcript=$transcript bottom=$bottom -> $height (last=$_lastRequestedHeight)');
     if ((height - _lastRequestedHeight).abs() < 2) return;
     _lastRequestedHeight = height;
     final env = ref.read(askLocalCardEnvProvider);
