@@ -152,10 +152,9 @@ class MarkdownMermaidBlock extends StatelessWidget {
   }
 }
 
-/// In-chat diagram preview with pinch-to-zoom and pan once zoomed. At the
-/// fitted scale one-finger drags fall through to the chat scroll view; after
-/// pinching in, dragging pans the enlarged diagram until it is pinched back
-/// to fit.
+/// In-chat diagram preview with pinch-to-zoom and two-finger pan. At the
+/// fitted scale the diagram has no slack to pan, so one-finger drags still
+/// scroll the chat; after pinching in, dragging pans the enlarged diagram.
 class _MermaidPreview extends StatefulWidget {
   const _MermaidPreview({
     required this.source,
@@ -175,26 +174,11 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
   final TransformationController _transformationController =
       TransformationController();
   Size? _sceneSize;
-  bool _zoomed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _transformationController.addListener(_handleTransformChanged);
-  }
 
   @override
   void dispose() {
-    _transformationController.removeListener(_handleTransformChanged);
     _transformationController.dispose();
     super.dispose();
-  }
-
-  void _handleTransformChanged() {
-    final zoomed = _transformationController.value.getMaxScaleOnAxis() > 1.01;
-    if (zoomed != _zoomed && mounted) {
-      setState(() => _zoomed = zoomed);
-    }
   }
 
   void _handleSceneChanged(RenderScene scene) {
@@ -227,7 +211,7 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
             transformationController: _transformationController,
             minScale: 1.0,
             maxScale: 5.0,
-            panEnabled: _zoomed,
+            panEnabled: true,
             scaleEnabled: true,
             clipBehavior: Clip.hardEdge,
             child: FittedBox(
