@@ -6,6 +6,7 @@ import 'package:localmind/features/chat/utils/markdown_tables.dart';
 import 'package:localmind/features/chat/views/components/audio_player_widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'markdown_code_block.dart';
+import 'markdown_mermaid_block.dart';
 import 'markdown_table.dart';
 
 class ThemedGptMarkdown extends StatelessWidget {
@@ -15,11 +16,13 @@ class ThemedGptMarkdown extends StatelessWidget {
     required this.isDark,
     required this.style,
     this.onLinkTapOverride,
+    this.allowMermaidFullscreen = true,
   });
 
   final String content;
   final bool isDark;
   final TextStyle style;
+  final bool allowMermaidFullscreen;
 
   /// Overrides the default external-launch link tap. When provided, links
   /// render styled but the provided callback runs INSTEAD of launchUrl —
@@ -78,8 +81,17 @@ class ThemedGptMarkdown extends StatelessWidget {
         style: style,
         followLinkColor: true,
         imageBuilder: _buildImageOrAudio,
-        codeBuilder: (context, name, code, closed) =>
-            MarkdownCodeBlock(language: name, code: code, isDark: isDark),
+        codeBuilder: (context, name, code, closed) {
+          if (closed && isMermaidFence(name)) {
+            return MarkdownMermaidBlock(
+              language: name,
+              code: code,
+              isDark: isDark,
+              allowFullscreen: allowMermaidFullscreen,
+            );
+          }
+          return MarkdownCodeBlock(language: name, code: code, isDark: isDark);
+        },
         highlightBuilder: (context, text, style) =>
             MarkdownInlineCode(text: text, style: style, isDark: isDark),
         tableBuilder: (context, rows, textStyle, config) => MarkdownTable(
@@ -192,6 +204,7 @@ class MarkdownBodyContent extends StatelessWidget {
     this.selectable = true,
     this.contextMenuBuilder,
     this.onLinkTapOverride,
+    this.allowMermaidFullscreen = true,
   });
 
   final String content;
@@ -203,11 +216,16 @@ class MarkdownBodyContent extends StatelessWidget {
   /// no-op link seam; null = the house default behaviour).
   final void Function(String url, String? title)? onLinkTapOverride;
 
+  /// False inside small floating overlay cards where a fullscreen dialog
+  /// would be clipped to the card window.
+  final bool allowMermaidFullscreen;
+
   @override
   Widget build(BuildContext context) {
     final markdown = ThemedGptMarkdown(
       content: content,
       isDark: isDark,
+      allowMermaidFullscreen: allowMermaidFullscreen,
       style: TextStyle(
         color: isDark ? Colors.white : Colors.black,
         fontSize: 15,
