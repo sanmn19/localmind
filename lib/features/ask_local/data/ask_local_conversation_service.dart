@@ -7,8 +7,9 @@ import '../../../core/utils/uuid.dart';
 import '../../../objectbox.g.dart';
 import '../../conversations/data/models/conversation.dart';
 
-/// The `specialKind` marker value stamped on the Ask Local conversation row.
-const String askLocalConversationKind = 'ask_local';
+// Re-export the shared specialKind marker for Ask Local call sites/tests.
+export '../../conversations/data/models/conversation.dart'
+    show askLocalConversationKind;
 
 /// The row title Ask Local conversations are identified by (also the title
 /// every newly created Ask Local conversation carries).

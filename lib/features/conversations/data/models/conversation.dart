@@ -1,3 +1,6 @@
+/// Special-kind marker stamped on the Ask Local overlay's conversation rows.
+const String askLocalConversationKind = 'ask_local';
+
 class Conversation {
   final String id;
   final String title;

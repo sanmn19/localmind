@@ -134,6 +134,15 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
         (sum, message) => sum + message.content.length,
       );
 
+      // Ask Local handoffs create their conversation row before the first
+      // send; a card dismissed without asking leaves an empty row behind.
+      // It is not a history entry (and opening it only showed the misleading
+      // "History Missing" error), so keep empty Ask Local rows out of the
+      // conversation list until an actual exchange has been persisted.
+      if (domain.specialKind == askLocalConversationKind && count == 0) {
+        continue;
+      }
+
       conversations.add(
         domain.copyWith(messageCount: count, characterCount: chars),
       );
