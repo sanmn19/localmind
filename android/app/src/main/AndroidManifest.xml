@@ -101,6 +101,18 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- Ask Local card input bubble: a REAL activity window hosts the
+             IME for in-card typing (overlay windows can never hold the
+             keyboard without stealing OS-wide focus). Translucent + detached
+             task affinity so the host app stays foregrounded. -->
+        <activity
+            android:name=".AskLocalInputActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="stateAlwaysVisible|adjustPan" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

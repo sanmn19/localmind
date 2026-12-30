@@ -46,6 +46,29 @@ class ChatForegroundService : Service() {
             val intent = Intent(context, ChatForegroundService::class.java)
             context.stopService(intent)
         }
+
+        /** Foreground promotion needs ownership tracking: the Ask Local
+         *  overlay card acquires while up (backgrounded-process graphics
+         *  throttling otherwise freezes its flutter frames to ~1fps) and
+         *  releases on close — but must not kill a generation the MAIN
+         *  app is running. [stopService] remains the main app's direct
+         *  stop; the card only re-stops when its own acquire was the
+         *  last one standing. */
+        @Volatile
+        private var overlayAcquires = 0
+
+        fun acquireForOverlay(context: Context) {
+            overlayAcquires++
+            startService(context)
+        }
+
+        fun releaseForOverlay(context: Context) {
+            overlayAcquires = (overlayAcquires - 1).coerceAtLeast(0)
+            if (overlayAcquires == 0) {
+                stopService(context)
+                overlayAcquires = 0
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

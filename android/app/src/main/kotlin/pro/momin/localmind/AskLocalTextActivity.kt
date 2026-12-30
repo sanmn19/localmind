@@ -60,6 +60,7 @@ class AskLocalTextActivity : Activity() {
     private fun deliverOnce(capturePath: String?, selectedText: String) {
         if (settled) return
         settled = true
+        Log.i(TAG, "deliverOnce: capturePath=$capturePath selLen=${selectedText.length}")
         timeout?.let { mainHandler.removeCallbacks(it) }
         timeout = null
         NativeAskLocalSink.submit(
