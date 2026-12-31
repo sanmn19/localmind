@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../core/logger/app_logger.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/platform_support.dart';
 import '../../chat/providers/model_selection_providers.dart';
 import '../../models/views/model_picker_sheet.dart';
@@ -51,8 +53,11 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
     WidgetsBinding.instance.addObserver(this);
     final notifier = ref.read(continuousVideoProvider.notifier);
     _notifier = notifier;
-    notifier.startSession();
-    unawaited(_initializeCamera());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      notifier.startSession();
+      unawaited(_initializeCamera());
+    });
   }
 
   @override
@@ -374,41 +379,47 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
         ? ContinuousVideoCameraPreview(controller: controller)
         : const SizedBox.expand();
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.light,
-        statusBarBrightness: Brightness.dark,
-        systemNavigationBarColor: Colors.black,
-        systemNavigationBarIconBrightness: Brightness.light,
-      ),
-      child: ContinuousVideoView(
-        preview: preview,
-        state: state,
-        targetIssue: target.issue,
-        modelLabel: target.modelLabel,
-        modelBusy: modelBusy,
-        isCameraStarting: _isInitializing,
-        cameraFailure: _cameraFailure,
-        tapMarker: _tapMarker,
-        onPreviewTap: _handlePreviewTap,
-        onClose: () => Navigator.of(context).maybePop(),
-        onChooseModel: () {
-          showModalBottomSheet<void>(
-            context: context,
-            isScrollControlled: true,
-            useSafeArea: true,
-            builder: (_) => const ModelPickerSheet(),
-          );
-        },
-        onRetryCamera: () {
-          _suspendedByLifecycle = false;
-          unawaited(_initializeCamera());
-        },
-        onOpenSettings: () {
-          _suspendedByLifecycle = true;
-          unawaited(openAppSettings());
-        },
+    return ShadTheme(
+      data: AppTheme.darkShadTheme,
+      child: Theme(
+        data: AppTheme.darkTheme,
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+            systemNavigationBarColor: Colors.black,
+            systemNavigationBarIconBrightness: Brightness.light,
+          ),
+          child: ContinuousVideoView(
+            preview: preview,
+            state: state,
+            targetIssue: target.issue,
+            modelLabel: target.modelLabel,
+            modelBusy: modelBusy,
+            isCameraStarting: _isInitializing,
+            cameraFailure: _cameraFailure,
+            tapMarker: _tapMarker,
+            onPreviewTap: _handlePreviewTap,
+            onClose: () => Navigator.of(context).maybePop(),
+            onChooseModel: () {
+              showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (_) => const ModelPickerSheet(),
+              );
+            },
+            onRetryCamera: () {
+              _suspendedByLifecycle = false;
+              unawaited(_initializeCamera());
+            },
+            onOpenSettings: () {
+              _suspendedByLifecycle = true;
+              unawaited(openAppSettings());
+            },
+          ),
+        ),
       ),
     );
   }
