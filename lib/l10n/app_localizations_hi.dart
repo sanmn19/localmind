@@ -4050,4 +4050,90 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get import_skills_memories => 'Import skills & memories';
+
+  @override
+  String get continuous_video => 'Continuous video';
+
+  @override
+  String get continuous_video_close => 'Close continuous video';
+
+  @override
+  String get continuous_video_hint => 'Point the camera at something';
+
+  @override
+  String get continuous_video_looking => 'Looking…';
+
+  @override
+  String get continuous_video_looking_there => 'Looking there…';
+
+  @override
+  String get continuous_video_updating => 'Updating…';
+
+  @override
+  String get continuous_video_model_busy => 'Waiting for the model to finish…';
+
+  @override
+  String get continuous_video_checking_models => 'Checking models…';
+
+  @override
+  String get continuous_video_retry => 'Couldn\'t update. Still trying…';
+
+  @override
+  String get continuous_video_choose_model => 'Choose model';
+
+  @override
+  String get continuous_video_model_no_vision_title =>
+      'This model doesn\'t support vision';
+
+  @override
+  String continuous_video_model_no_vision_desc(String model) {
+    return '$model can\'t see images. Pick a vision model with the eye badge to use Continuous video.';
+  }
+
+  @override
+  String get continuous_video_no_vision_model_title =>
+      'No vision model available';
+
+  @override
+  String get continuous_video_no_vision_model_desc =>
+      'Connect a server or add a vision-capable model, then choose one here.';
+
+  @override
+  String get continuous_video_load_vision_model_title => 'Load a vision model';
+
+  @override
+  String continuous_video_load_vision_model_desc(String model) {
+    return '$model isn\'t loaded yet. Open the model picker and load it to use Continuous video.';
+  }
+
+  @override
+  String get continuous_video_no_server_title => 'No server connected';
+
+  @override
+  String get continuous_video_no_server_desc =>
+      'Connect a server or use an on-device vision model to start.';
+
+  @override
+  String get continuous_video_starting_camera => 'Starting camera…';
+
+  @override
+  String get continuous_video_camera_permission_title => 'Camera access needed';
+
+  @override
+  String get continuous_video_camera_permission_desc =>
+      'Allow camera access to use Continuous video.';
+
+  @override
+  String get continuous_video_camera_unavailable_title => 'Camera unavailable';
+
+  @override
+  String get continuous_video_camera_unavailable_desc =>
+      'LocalMind couldn\'t start the camera on this device.';
+
+  @override
+  String get continuous_video_open_settings => 'Open settings';
+
+  @override
+  String get continuous_video_unsupported =>
+      'Continuous video is available on Android and iOS.';
 }

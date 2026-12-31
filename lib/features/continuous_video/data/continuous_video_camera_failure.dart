@@ -1,0 +1,1 @@
+enum ContinuousVideoCameraFailure { permissionDenied, unavailable }
