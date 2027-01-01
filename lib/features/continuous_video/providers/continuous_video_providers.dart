@@ -18,6 +18,7 @@ import '../../servers/data/models/server.dart';
 import '../data/continuous_video_answer.dart';
 import '../data/continuous_video_params.dart';
 import '../data/continuous_video_prompt.dart';
+import '../data/continuous_video_reply.dart';
 import '../data/continuous_video_tap.dart';
 import '../data/models/video_fact.dart';
 import '../data/video_facts_history.dart';
@@ -41,16 +42,21 @@ enum ContinuousVideoFrameOutcome {
 class ContinuousVideoState {
   const ContinuousVideoState({
     this.caption,
+    this.recentContext = const [],
     this.isAnalyzing = false,
     this.error,
   });
 
   final String? caption;
+
+  /// Accepted `(intent, answer)` pairs from this session, oldest first.
+  final List<ContinuousVideoContextItem> recentContext;
   final bool isAnalyzing;
   final String? error;
 
   ContinuousVideoState copyWith({
     String? caption,
+    List<ContinuousVideoContextItem>? recentContext,
     bool? isAnalyzing,
     String? error,
     bool clearError = false,
@@ -58,6 +64,7 @@ class ContinuousVideoState {
   }) {
     return ContinuousVideoState(
       caption: clearCaption ? null : (caption ?? this.caption),
+      recentContext: recentContext ?? this.recentContext,
       isAnalyzing: isAnalyzing ?? this.isAnalyzing,
       error: clearError ? null : (error ?? this.error),
     );
@@ -132,7 +139,9 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
       model: target.model,
       settings: settings,
     );
-    final previousCaption = state.caption;
+    final recentContext = List<ContinuousVideoContextItem>.unmodifiable(
+      state.recentContext,
+    );
     final history = ref.read(videoFactsHistoryProvider);
     final requestId = ++_generation;
     _inFlight = true;
@@ -151,7 +160,7 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
         languageName: languageName,
         languageCode: languageCode,
         tap: tap,
-        previousCaption: previousCaption,
+        recentContext: recentContext,
         history: history,
         completion: completion,
       ),
@@ -169,7 +178,7 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
     required String languageName,
     required String languageCode,
     required ContinuousVideoTap? tap,
-    required String? previousCaption,
+    required List<ContinuousVideoContextItem> recentContext,
     required VideoFactsHistory history,
     required Completer<ContinuousVideoFrameOutcome> completion,
   }) async {
@@ -200,7 +209,7 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
           conversationId: 'continuous-video',
           role: MessageRole.user,
           content: buildContinuousVideoUserMessage(
-            previousCaption: previousCaption,
+            recentContext: recentContext,
             tap: tap,
           ),
           createdAt: now,
@@ -266,22 +275,40 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
         return;
       }
       final raw = reply.content ?? '';
-      if (isContinuousVideoNoChange(raw)) {
+      final parsedReply = parseContinuousVideoReply(raw);
+      if (isContinuousVideoNoChange(raw) ||
+          isContinuousVideoNoChange(parsedReply.answer)) {
         _completeUnchanged(requestId, completion);
         return;
       }
-      final sanitized = sanitizeContinuousVideoAnswer(raw);
+      final sanitized = sanitizeContinuousVideoAnswer(parsedReply.answer);
       if (sanitized.isEmpty) {
         _failFrame(requestId, completion, 'Empty response');
         return;
       }
+      final previousCaption = recentContext.isEmpty
+          ? state.caption
+          : recentContext.last.caption;
       if (previousCaption != null && _sameCaption(previousCaption, sanitized)) {
         _completeUnchanged(requestId, completion);
         return;
       }
 
+      final nextContext = [
+        ...recentContext,
+        ContinuousVideoContextItem(
+          intent: parsedReply.intent,
+          caption: sanitized,
+        ),
+      ];
+      final boundedContext = nextContext.length > continuousVideoMaxContextItems
+          ? nextContext.sublist(
+              nextContext.length - continuousVideoMaxContextItems,
+            )
+          : nextContext;
       state = state.copyWith(
         caption: sanitized,
+        recentContext: List.unmodifiable(boundedContext),
         isAnalyzing: false,
         clearError: true,
       );
@@ -292,6 +319,7 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
         serverId: server.id,
         modelId: effectiveModelId,
         source: tap == null ? VideoFactSource.auto : VideoFactSource.tap,
+        intent: parsedReply.intent,
         tapX: tap?.x,
         tapY: tap?.y,
       );
