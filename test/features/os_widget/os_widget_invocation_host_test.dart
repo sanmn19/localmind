@@ -16,6 +16,7 @@ import 'package:localmind/features/os_widget/views/os_widget_invocation_host.dar
 import 'package:localmind/features/servers/data/models/server.dart';
 import 'package:localmind/features/servers/providers/server_providers.dart';
 import 'package:localmind/features/settings/data/models/app_settings.dart';
+import 'package:localmind/l10n/app_localizations.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 class _TestSettingsNotifier extends SettingsNotifier {
@@ -80,8 +81,11 @@ void main() {
             child: Consumer(
               builder: (context, ref, _) {
                 container = ProviderScope.containerOf(context);
-                return const ShadApp(
-                  home: Scaffold(
+                return ShadApp(
+                  localizationsDelegates:
+                      AppLocalizations.localizationsDelegates,
+                  supportedLocales: AppLocalizations.supportedLocales,
+                  home: const Scaffold(
                     body: OsWidgetInvocationHost(child: Text('Root Body')),
                   ),
                 );
@@ -118,8 +122,10 @@ void main() {
               settingsProvider.overrideWith(_TestSettingsNotifier.new),
               serversProvider.overrideWith(_StubServersNotifier.new),
             ],
-            child: const ShadApp(
-              home: Scaffold(
+            child: ShadApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const Scaffold(
                 body: OsWidgetInvocationHost(child: Text('App Shell Content')),
               ),
             ),
@@ -193,8 +199,11 @@ void main() {
             child: Consumer(
               builder: (context, ref, _) {
                 container = ProviderScope.containerOf(context);
-                return const ShadApp(
-                  home: Scaffold(
+                return ShadApp(
+                  localizationsDelegates:
+                      AppLocalizations.localizationsDelegates,
+                  supportedLocales: AppLocalizations.supportedLocales,
+                  home: const Scaffold(
                     body: OsWidgetInvocationHost(
                       child: Text('Chat Screen Body'),
                     ),
