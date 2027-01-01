@@ -115,7 +115,11 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
       return Future.value(ContinuousVideoFrameOutcome.notReady);
     }
     final server = target.server!;
-    if (server.isOnDevice && ref.read(activeGenerationsProvider).isNotEmpty) {
+    final onDeviceBusy = ref
+        .read(activeGenerationsProvider)
+        .values
+        .any((generation) => generation.isOnDevice);
+    if (server.isOnDevice && onDeviceBusy) {
       return Future.value(ContinuousVideoFrameOutcome.busy);
     }
     final service = ref.read(chatServiceFactoryProvider)(server);
@@ -250,9 +254,12 @@ class ContinuousVideoNotifier extends Notifier<ContinuousVideoState> {
       final reply = await rawCompletion.future;
       if (!_isCurrent(requestId) || reply.cancelled) return;
       await subscription.cancel();
-      _activeRawCompletion = null;
-      _activeSubscription = null;
-      _activeService = null;
+      if (!_isCurrent(requestId) || !ref.mounted) return;
+      if (identical(_activeSubscription, subscription)) {
+        _activeRawCompletion = null;
+        _activeSubscription = null;
+        _activeService = null;
+      }
 
       if (reply.error != null) {
         _failFrame(requestId, completion, reply.error!);

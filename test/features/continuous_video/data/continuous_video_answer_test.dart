@@ -42,4 +42,22 @@ void main() {
     expect(out.endsWith('…'), isTrue);
     expect(sanitizeContinuousVideoAnswer('   '), '');
   });
+
+  test('strips single emphasis, headings, blockquotes, and unclosed think', () {
+    expect(
+      sanitizeContinuousVideoAnswer('*Open daily 9–5.*'),
+      'Open daily 9–5.',
+    );
+    expect(
+      sanitizeContinuousVideoAnswer('_Open daily 9–5._'),
+      'Open daily 9–5.',
+    );
+    expect(sanitizeContinuousVideoAnswer('> Exit is left.'), 'Exit is left.');
+    expect(sanitizeContinuousVideoAnswer('# Opening hours'), 'Opening hours');
+    expect(sanitizeContinuousVideoAnswer('<think>unclosed Exit is left.'), '');
+  });
+
+  test('keeps a leading minus on negative values', () {
+    expect(sanitizeContinuousVideoAnswer('-5°C is cold.'), '-5°C is cold.');
+  });
 }

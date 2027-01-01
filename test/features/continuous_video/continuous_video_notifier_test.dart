@@ -122,28 +122,42 @@ class _Call {
 }
 
 class _FakeReply {
-  _FakeReply.message(this.reply, {this.gated = false}) : error = null;
-  _FakeReply.error(this.error) : reply = null, gated = false;
+  _FakeReply.message(this.reply, {this.gated = false, this.hangCancel = false})
+    : error = null;
+  _FakeReply.error(this.error)
+    : reply = null,
+      gated = false,
+      hangCancel = false;
 
   final String? reply;
   final String? error;
   final bool gated;
+  final bool hangCancel;
 }
 
 class _FakeChatService implements ChatService {
   final calls = <_Call>[];
   final started = Completer<void>();
+  final cancelStarted = Completer<void>();
   final _queue = <_FakeReply>[];
   Completer<void>? _gate;
+  Completer<void>? _hangingCancelGate;
   int cancelCount = 0;
 
   void enqueueReply(String text) => _queue.add(_FakeReply.message(text));
   void enqueueError(String content) => _queue.add(_FakeReply.error(content));
   void enqueueGatedReply(String text) =>
       _queue.add(_FakeReply.message(text, gated: true));
+  void enqueueReplyWithHangingCancel(String text) =>
+      _queue.add(_FakeReply.message(text, hangCancel: true));
 
   void release() {
     final gate = _gate;
+    if (gate != null && !gate.isCompleted) gate.complete();
+  }
+
+  void releaseHangingCancel() {
+    final gate = _hangingCancelGate;
     if (gate != null && !gate.isCompleted) gate.complete();
   }
 
@@ -156,7 +170,7 @@ class _FakeChatService implements ChatService {
     List<McpIntegration>? integrations,
     List<ToolDefinition>? tools,
     bool continueGeneration = false,
-  }) async* {
+  }) {
     final current = _queue.isEmpty
         ? _FakeReply.message('')
         : _queue.removeAt(0);
@@ -174,6 +188,32 @@ class _FakeChatService implements ChatService {
       ),
     );
     if (!started.isCompleted) started.complete();
+    if (current.hangCancel) {
+      final gate = Completer<void>();
+      _hangingCancelGate = gate;
+      late StreamController<ChatResponse> controller;
+      controller = StreamController<ChatResponse>(
+        onListen: () {
+          controller.add(
+            ChatResponse(
+              type: ChatResponseType.message,
+              content: current.reply,
+            ),
+          );
+          controller.add(const ChatResponse(type: ChatResponseType.done));
+        },
+        onCancel: () async {
+          if (!cancelStarted.isCompleted) cancelStarted.complete();
+          await gate.future;
+          await controller.close();
+        },
+      );
+      return controller.stream;
+    }
+    return _scriptedReply(current);
+  }
+
+  Stream<ChatResponse> _scriptedReply(_FakeReply current) async* {
     if (current.gated) {
       _gate = Completer<void>();
       await _gate!.future;
@@ -312,6 +352,25 @@ void main() {
     },
   );
 
+  test('a bold NO_CHANGE reply keeps the caption and writes nothing', () async {
+    final fake = _FakeChatService()
+      ..enqueueReply('A croissant is about 230 kcal.')
+      ..enqueueReply('**NO_CHANGE**');
+    final history = _RecordingFactsHistory();
+    final container = _container(fake: fake, history: history);
+    addTearDown(container.dispose);
+    final notifier = container.read(continuousVideoProvider.notifier)
+      ..startSession();
+
+    expect(await _send(notifier), ContinuousVideoFrameOutcome.updated);
+    expect(await _send(notifier), ContinuousVideoFrameOutcome.unchanged);
+    expect(
+      container.read(continuousVideoProvider).caption,
+      'A croissant is about 230 kcal.',
+    );
+    expect(history.facts, hasLength(1));
+  });
+
   test(
     'tap returning NO_CHANGE keeps the caption and writes nothing',
     () async {
@@ -375,6 +434,57 @@ void main() {
     expect(fake.calls, isEmpty);
     expect(history.facts, isEmpty);
   });
+
+  test('remote background generations do not block on-device video', () async {
+    final fake = _FakeChatService()
+      ..enqueueReply('A croissant is about 230 kcal.');
+    final history = _RecordingFactsHistory();
+    final container = _container(
+      fake: fake,
+      history: history,
+      target: _readyTarget(
+        server: _onDeviceServer(),
+        model: _visionModel(serverId: 'on-device'),
+      ),
+    );
+    addTearDown(container.dispose);
+    container.read(activeGenerationsProvider.notifier).set({
+      'chat-1': const ActiveGeneration(
+        conversationId: 'chat-1',
+        isOnDevice: false,
+      ),
+    });
+    final notifier = container.read(continuousVideoProvider.notifier)
+      ..startSession();
+
+    expect(await _send(notifier), ContinuousVideoFrameOutcome.updated);
+    expect(fake.calls, hasLength(1));
+  });
+
+  test(
+    'a reply finishing during cancel cannot update the new session',
+    () async {
+      final fake = _FakeChatService()
+        ..enqueueReplyWithHangingCancel('A late croissant is 230 kcal.');
+      final history = _RecordingFactsHistory();
+      final container = _container(fake: fake, history: history);
+      addTearDown(container.dispose);
+      final notifier = container.read(continuousVideoProvider.notifier)
+        ..startSession();
+
+      final pending = _send(notifier);
+      await fake.cancelStarted.future;
+      await notifier.endSession();
+      notifier.startSession();
+      fake.releaseHangingCancel();
+
+      expect(await pending, ContinuousVideoFrameOutcome.skipped);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(continuousVideoProvider).caption, isNull);
+      expect(history.facts, isEmpty);
+    },
+  );
 
   test('returns busy while an on-device chat generation is active', () async {
     final fake = _FakeChatService();

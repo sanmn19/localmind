@@ -14,6 +14,7 @@ import '../../../core/utils/platform_support.dart';
 import '../../chat/providers/model_selection_providers.dart';
 import '../../models/views/model_picker_sheet.dart';
 import '../data/continuous_video_camera_failure.dart';
+import '../data/continuous_video_capture_policy.dart';
 import '../data/continuous_video_frame_encoder.dart';
 import '../data/continuous_video_prompt.dart';
 import '../data/continuous_video_target.dart';
@@ -43,7 +44,7 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
   int _initGeneration = 0;
   int _loopGeneration = 0;
   ContinuousVideoTap? _tapMarker;
-  ContinuousVideoTap? _pendingTap;
+  final ContinuousVideoTapQueue _tapQueue = ContinuousVideoTapQueue();
   Completer<void> _wakeSignal = Completer<void>();
 
   @override
@@ -122,11 +123,11 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
       if (notifier != null) unawaited(notifier.endSession());
       unawaited(previous.dispose());
     }
+    _tapQueue.clear();
     setState(() {
       _isInitializing = true;
       _cameraFailure = null;
       _tapMarker = null;
-      _pendingTap = null;
     });
 
     try {
@@ -156,6 +157,21 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
       await controller.initialize();
       if (!mounted || _disposed || initGeneration != _initGeneration) {
         unawaited(controller.dispose());
+        return;
+      }
+      if (!shouldActivateInitializedCamera(
+        WidgetsBinding.instance.lifecycleState,
+      )) {
+        unawaited(controller.dispose());
+        _suspendedByLifecycle = true;
+        _tapQueue.clear();
+        if (mounted && !_disposed) {
+          setState(() {
+            _isInitializing = false;
+            _cameraFailure = null;
+            _tapMarker = null;
+          });
+        }
         return;
       }
       _controller = controller;
@@ -203,7 +219,7 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
 
   void _startLoop() {
     final generation = ++_loopGeneration;
-    _pendingTap = null;
+    _tapQueue.clear();
     unawaited(_runLoop(generation));
   }
 
@@ -217,7 +233,7 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
           target.isReady &&
           target.server != null &&
           target.server!.isOnDevice &&
-          generations.isNotEmpty;
+          generations.values.any((generation) => generation.isOnDevice);
       if (!target.isReady || onDeviceBusy) {
         await _interruptibleDelay(
           const Duration(milliseconds: 400),
@@ -235,8 +251,7 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
       }
 
       if (!mounted || _disposed || generation != _loopGeneration) return;
-      final pendingTap = _pendingTap;
-      _pendingTap = null;
+      final pendingTap = _tapQueue.takePending();
       final screenSize = MediaQuery.sizeOf(context);
       final cropAspectRatio = screenSize.height > 0
           ? screenSize.width / screenSize.height
@@ -265,11 +280,13 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
           tap: pendingTap,
         );
         if (!mounted || _disposed) return;
-        if (pendingTap != null && _pendingTap == null && _tapMarker != null) {
+        if (pendingTap != null &&
+            _tapQueue.pending == null &&
+            _tapMarker != null) {
           setState(() => _tapMarker = null);
         }
         if (generation != _loopGeneration) return;
-        if (_pendingTap != null) continue;
+        if (_tapQueue.pending != null) continue;
 
         final delay = switch (outcome) {
           ContinuousVideoFrameOutcome.updated => const Duration(
@@ -299,6 +316,7 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
       } catch (error) {
         Log.warning('Continuous video frame preparation failed: $error');
         if (generation != _loopGeneration) return;
+        _tapQueue.restoreIfUnsuperseded(pendingTap);
         await _interruptibleDelay(const Duration(seconds: 1), generation);
       }
     }
@@ -313,11 +331,11 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
     if (controller != null) {
       unawaited(controller.dispose());
     }
+    _tapQueue.clear();
     setState(() {
       _isInitializing = false;
       _cameraFailure = ContinuousVideoCameraFailure.unavailable;
       _tapMarker = null;
-      _pendingTap = null;
     });
   }
 
@@ -333,20 +351,20 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
     if (controller != null) {
       unawaited(controller.dispose());
     }
+    _tapQueue.clear();
     if (mounted) {
       setState(() {
         _isInitializing = false;
         _tapMarker = null;
-        _pendingTap = null;
       });
     }
   }
 
   void _handlePreviewTap(ContinuousVideoTap tap) {
     if (!mounted || _disposed) return;
+    _tapQueue.request(tap);
     setState(() {
       _tapMarker = tap;
-      _pendingTap = tap;
     });
     _wake();
   }
@@ -373,7 +391,7 @@ class _ContinuousVideoScreenState extends ConsumerState<ContinuousVideoScreen>
         target.isReady &&
         target.server != null &&
         target.server!.isOnDevice &&
-        generations.isNotEmpty;
+        generations.values.any((generation) => generation.isOnDevice);
     final controller = _controller;
     final preview = controller != null && controller.value.isInitialized
         ? ContinuousVideoCameraPreview(controller: controller)

@@ -87,18 +87,25 @@ String buildContinuousVideoUserMessage({
   return parts.join('\n');
 }
 
-bool isContinuousVideoNoChange(String raw) {
-  var text = raw
+/// Removes closed and unclosed `<think>` reasoning blocks defensively.
+String stripContinuousVideoThinkBlocks(String raw) {
+  return raw
       .replaceAll(
         RegExp(r'<think>.*?</think>', caseSensitive: false, dotAll: true),
         ' ',
       )
-      .trim();
-  text = text.replaceAll(RegExp('^[`"\'“”‘’]+|[`"\'“”‘’]+\$'), '');
-  text = text
+      .replaceAll(
+        RegExp(r'<think>.*$', caseSensitive: false, dotAll: true),
+        ' ',
+      );
+}
+
+bool isContinuousVideoNoChange(String raw) {
+  final normalized = stripContinuousVideoThinkBlocks(raw)
+      .replaceAll(RegExp(r'```[^\n]*\n?'), ' ')
+      .replaceAll(RegExp(r'[^A-Za-z0-9]+'), ' ')
+      .trim()
       .toUpperCase()
-      .replaceAll(RegExp(r'[_\s]+'), ' ')
-      .replaceAll(RegExp(r'[.!?。！？]+$'), '')
-      .trim();
-  return text == 'NO CHANGE' || text == 'NOCHANGE';
+      .replaceAll(RegExp(r'\s+'), ' ');
+  return normalized == 'NO CHANGE' || normalized == 'NOCHANGE';
 }

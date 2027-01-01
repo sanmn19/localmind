@@ -50,6 +50,15 @@ void main() {
     expect(isContinuousVideoNoChange('Move closer.'), isFalse);
   });
 
+  test('NO_CHANGE sentinel tolerates markdown, headings, and ellipsis', () {
+    expect(isContinuousVideoNoChange('**NO_CHANGE**'), isTrue);
+    expect(isContinuousVideoNoChange('*NO_CHANGE*'), isTrue);
+    expect(isContinuousVideoNoChange('**No change.**'), isTrue);
+    expect(isContinuousVideoNoChange('NO_CHANGE…'), isTrue);
+    expect(isContinuousVideoNoChange('# NO_CHANGE'), isTrue);
+    expect(isContinuousVideoNoChange('**NO_CHANGE** because blurry'), isFalse);
+  });
+
   test('supported locales have human-readable language names', () {
     expect(
       continuousVideoLanguageName(const Locale('zh')),

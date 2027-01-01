@@ -1,5 +1,7 @@
 import 'package:characters/characters.dart';
 
+import 'continuous_video_prompt.dart';
+
 const int continuousVideoMaxAnswerCharacters = 200;
 
 /// Reduces a model reply to one short, display-ready caption sentence.
@@ -7,17 +9,20 @@ String sanitizeContinuousVideoAnswer(
   String raw, {
   int maxCharacters = continuousVideoMaxAnswerCharacters,
 }) {
-  var text = raw.replaceAll(
-    RegExp(r'<think>.*?</think>', caseSensitive: false, dotAll: true),
-    ' ',
-  );
+  var text = stripContinuousVideoThinkBlocks(raw);
+  text = text.replaceAll(RegExp(r'```[^\n]*\n?'), ' ').replaceAll('```', ' ');
+  for (var pass = 0; pass < 4; pass++) {
+    text = text.replaceFirst(
+      RegExp(r'^\s*(?:>\s*|#{1,6}\s+|[-•–—]\s+|\d+[.)]\s+)'),
+      '',
+    );
+  }
   text = text
-      .replaceAll(RegExp(r'```[^\n]*\n?'), ' ')
-      .replaceAll('```', ' ')
       .replaceAll('`', '')
-      .replaceAll('**', '')
-      .replaceAll('__', '');
-  text = text.replaceAll(RegExp(r'^\s*(?:[-*•–—]+|\d+[.)])\s*'), '').trim();
+      .replaceAll(RegExp(r'[*~]+'), '')
+      .replaceAll('__', '')
+      .replaceAll(RegExp(r'(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])'), '')
+      .trim();
 
   for (var pass = 0; pass < 2; pass++) {
     final before = text;
