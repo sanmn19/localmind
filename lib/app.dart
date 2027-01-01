@@ -21,6 +21,7 @@ import 'features/chat/providers/chat_providers.dart';
 import 'features/conversations/data/models/conversation.dart';
 import 'features/conversations/providers/conversation_providers.dart' as conv;
 import 'features/chat/views/chat_screen.dart';
+import 'features/continuous_video/views/continuous_video_screen.dart';
 import 'features/conversations/views/chat_history_screen.dart';
 import 'features/desktop/data/models/desktop_window.dart';
 import 'features/desktop/views/components/desktop_command_palette.dart';
@@ -114,6 +115,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.onboardingNotifications,
         pageBuilder: (context, state) =>
             const MaterialPage(child: OnboardingNotificationPermissionScreen()),
+      ),
+      GoRoute(
+        path: AppRoutes.continuousVideo,
+        pageBuilder: (context, state) => const MaterialPage(
+          fullscreenDialog: true,
+          child: ContinuousVideoScreen(),
+        ),
       ),
       ShellRoute(
         navigatorKey: _shellNavigatorKey,
@@ -478,11 +486,12 @@ class _AppShellState extends ConsumerState<AppShell> {
 /// one after a relaunch and fall back to their create state.
 Widget buildDesktopScreen(DesktopWindowState window) {
   return switch (window.kind) {
-    DesktopWindowKind.chat => window.isDraft
-        ? const DesktopChatWindow.draft()
-        : window.conversationId == null
-        ? const ChatScreen()
-        : DesktopChatWindow(conversationId: window.conversationId!),
+    DesktopWindowKind.chat =>
+      window.isDraft
+          ? const DesktopChatWindow.draft()
+          : window.conversationId == null
+          ? const ChatScreen()
+          : DesktopChatWindow(conversationId: window.conversationId!),
     DesktopWindowKind.history => const ChatHistoryScreen(),
     DesktopWindowKind.savedMessages => const SavedMessagesScreen(),
     DesktopWindowKind.servers => const ServerListScreen(),

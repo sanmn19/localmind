@@ -9,6 +9,7 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     expect(isMacDesktop, isTrue);
     expect(supportsMobileOnlyPlugins, isFalse);
+    expect(supportsCameraPreview, isFalse);
     expect(supportsAndroidBackgroundService, isFalse);
     expect(supportsAudioBackground, isFalse);
     expect(supportsMicPermissionPlugin, isFalse);
@@ -19,6 +20,7 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     expect(isMacDesktop, isFalse);
     expect(supportsMobileOnlyPlugins, isTrue);
+    expect(supportsCameraPreview, isTrue);
     expect(supportsAndroidBackgroundService, isTrue);
     expect(supportsAudioBackground, isTrue);
     expect(supportsMicPermissionPlugin, isTrue);

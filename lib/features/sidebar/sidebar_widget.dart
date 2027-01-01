@@ -9,6 +9,7 @@ import '../../core/routes/app_routes.dart';
 import '../../core/routes/desktop_workspace.dart';
 import '../../core/components/app_sizes.dart';
 import '../../core/models/enums.dart';
+import '../../core/utils/platform_support.dart';
 import '../../l10n/app_localizations.dart';
 import '../chat/providers/chat_providers.dart';
 import '../lm_studio_catalog/views/lm_studio_download_widgets.dart';
@@ -17,6 +18,7 @@ import '../servers/providers/server_providers.dart';
 import 'components/active_server_indicator.dart';
 import 'components/conversation_drawer_header.dart';
 import 'components/drawer_nav_item.dart';
+import 'components/sidebar_new_chat_actions.dart';
 import 'components/sidebar_search_button.dart';
 import '../tts/views/components/tts_player_bar.dart';
 
@@ -80,23 +82,22 @@ class SidebarWidget extends ConsumerWidget {
                 child: const ConversationDrawerHeader(),
               ),
 
-              // New Chat Button
+              // New Chat + Continuous video
               Actor(
                 delay: 60.ms,
                 acts: [.fadeIn(), .slideX(from: -0.04)],
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                  child: ShadButton(
-                    width: double.infinity,
-                    leading: const HugeIcon(
-                      icon: HugeIcons.strokeRoundedAdd01,
-                      size: 20,
-                    ),
-                    onPressed: () {
+                  child: SidebarNewChatActions(
+                    showContinuousVideo: supportsCameraPreview,
+                    onNewChat: () {
                       ref.read(chatProvider.notifier).startNewConversation();
                       open(AppRoutes.home);
                     },
-                    child: Text(l10n.nav_new_chat),
+                    onContinuousVideo: () {
+                      closeDrawer();
+                      context.push(AppRoutes.continuousVideo);
+                    },
                   ),
                 ),
               ),

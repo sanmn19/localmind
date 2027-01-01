@@ -7418,6 +7418,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Import skills & memories'**
   String get import_skills_memories;
+
+  /// Sidebar entry and title for live camera understanding mode
+  ///
+  /// In en, this message translates to:
+  /// **'Continuous video'**
+  String get continuous_video;
+
+  /// Tooltip and semantics for closing continuous video
+  ///
+  /// In en, this message translates to:
+  /// **'Close continuous video'**
+  String get continuous_video_close;
+
+  /// Caption placeholder before any frame is analyzed
+  ///
+  /// In en, this message translates to:
+  /// **'Point the camera at something'**
+  String get continuous_video_hint;
+
+  /// Caption placeholder while the first frame is analyzed
+  ///
+  /// In en, this message translates to:
+  /// **'Looking…'**
+  String get continuous_video_looking;
+
+  /// Caption status while a tapped point is analyzed
+  ///
+  /// In en, this message translates to:
+  /// **'Looking there…'**
+  String get continuous_video_looking_there;
+
+  /// Caption status while a follow-up frame is analyzed
+  ///
+  /// In en, this message translates to:
+  /// **'Updating…'**
+  String get continuous_video_updating;
+
+  /// Caption status while an on-device chat reply blocks the model
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the model to finish…'**
+  String get continuous_video_model_busy;
+
+  /// Caption status while the vision model list is resolving
+  ///
+  /// In en, this message translates to:
+  /// **'Checking models…'**
+  String get continuous_video_checking_models;
+
+  /// Caption status after a failed frame request
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t update. Still trying…'**
+  String get continuous_video_retry;
+
+  /// Button and chip label to open the model picker
+  ///
+  /// In en, this message translates to:
+  /// **'Choose model'**
+  String get continuous_video_choose_model;
+
+  /// Guard card title when the selected model cannot see images
+  ///
+  /// In en, this message translates to:
+  /// **'This model doesn\'t support vision'**
+  String get continuous_video_model_no_vision_title;
+
+  /// Guard card description naming the selected non-vision model
+  ///
+  /// In en, this message translates to:
+  /// **'{model} can\'t see images. Pick a vision model with the eye badge to use Continuous video.'**
+  String continuous_video_model_no_vision_desc(String model);
+
+  /// Guard card title when the server has no usable vision model
+  ///
+  /// In en, this message translates to:
+  /// **'No vision model available'**
+  String get continuous_video_no_vision_model_title;
+
+  /// Guard card description when no vision model can be auto-picked
+  ///
+  /// In en, this message translates to:
+  /// **'Connect a server or add a vision-capable model, then choose one here.'**
+  String get continuous_video_no_vision_model_desc;
+
+  /// Guard card title when the on-device vision model is not loaded
+  ///
+  /// In en, this message translates to:
+  /// **'Load a vision model'**
+  String get continuous_video_load_vision_model_title;
+
+  /// Guard card description naming the on-device vision model to load
+  ///
+  /// In en, this message translates to:
+  /// **'{model} isn\'t loaded yet. Open the model picker and load it to use Continuous video.'**
+  String continuous_video_load_vision_model_desc(String model);
+
+  /// Guard card title when no server is active
+  ///
+  /// In en, this message translates to:
+  /// **'No server connected'**
+  String get continuous_video_no_server_title;
+
+  /// Guard card description when no server is active
+  ///
+  /// In en, this message translates to:
+  /// **'Connect a server or use an on-device vision model to start.'**
+  String get continuous_video_no_server_desc;
+
+  /// Status shown while the camera initializes
+  ///
+  /// In en, this message translates to:
+  /// **'Starting camera…'**
+  String get continuous_video_starting_camera;
+
+  /// Failure card title when camera permission is denied
+  ///
+  /// In en, this message translates to:
+  /// **'Camera access needed'**
+  String get continuous_video_camera_permission_title;
+
+  /// Failure card description when camera permission is denied
+  ///
+  /// In en, this message translates to:
+  /// **'Allow camera access to use Continuous video.'**
+  String get continuous_video_camera_permission_desc;
+
+  /// Failure card title when the camera cannot start
+  ///
+  /// In en, this message translates to:
+  /// **'Camera unavailable'**
+  String get continuous_video_camera_unavailable_title;
+
+  /// Failure card description when the camera cannot start
+  ///
+  /// In en, this message translates to:
+  /// **'LocalMind couldn\'t start the camera on this device.'**
+  String get continuous_video_camera_unavailable_desc;
+
+  /// Button to open system settings for camera permission
+  ///
+  /// In en, this message translates to:
+  /// **'Open settings'**
+  String get continuous_video_open_settings;
+
+  /// Message shown when continuous video is opened on an unsupported platform
+  ///
+  /// In en, this message translates to:
+  /// **'Continuous video is available on Android and iOS.'**
+  String get continuous_video_unsupported;
 }
 
 class _AppLocalizationsDelegate

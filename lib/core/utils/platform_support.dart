@@ -21,6 +21,9 @@ bool get isAppleDesktop => isMacDesktop || _isIOS;
 /// Plugins that only ship Android and iOS implementations.
 bool get supportsMobileOnlyPlugins => _isAndroid || _isIOS;
 
+/// The `camera` preview used by Continuous video (Android and iOS only).
+bool get supportsCameraPreview => supportsMobileOnlyPlugins;
+
 /// The Android foreground-service keep-alive.
 bool get supportsAndroidBackgroundService => _isAndroid;
 

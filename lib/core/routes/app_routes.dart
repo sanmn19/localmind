@@ -6,6 +6,7 @@ class AppRoutes {
   static const String onboardingModelDownload = '/onboarding/model-download';
   static const String onboardingTheme = '/onboarding/theme';
   static const String onboardingNotifications = '/onboarding/notifications';
+  static const String continuousVideo = '/continuous-video';
   static const String servers = '/servers';
   static const String addServer = '/servers/add';
   static const String personas = '/personas';
