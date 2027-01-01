@@ -24,6 +24,7 @@ void main() {
       serverId: 's1',
       modelId: 'vision',
       source: VideoFactSource.tap,
+      intent: 'identify the item nearest the tap',
       tapX: 0.25,
       tapY: 0.75,
     );
@@ -41,7 +42,13 @@ void main() {
     expect(decoded['source'], 'auto');
     final tapDecoded = jsonDecode(lines.last) as Map<String, dynamic>;
     expect(tapDecoded['source'], 'tap');
+    expect(tapDecoded['intent'], 'identify the item nearest the tap');
     expect(tapDecoded['tapX'], 0.25);
-    expect(VideoFact.fromJson(tapDecoded)!.caption, second.caption);
+    final restored = VideoFact.fromJson(tapDecoded)!;
+    expect(restored.caption, second.caption);
+    expect(restored.intent, 'identify the item nearest the tap');
+
+    final legacy = Map<String, dynamic>.from(tapDecoded)..remove('intent');
+    expect(VideoFact.fromJson(legacy)!.intent, isNull);
   });
 }

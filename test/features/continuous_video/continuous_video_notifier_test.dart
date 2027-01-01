@@ -274,7 +274,8 @@ void main() {
       expect(call.messages.first.role, MessageRole.system);
       expect(call.messages.first.content, contains('English (en)'));
       expect(call.messages.last.role, MessageRole.user);
-      expect(call.messages.last.content, 'What is this?');
+      expect(call.messages.last.content, contains('can already see the image'));
+      expect(call.messages.last.content, isNot(contains('What is this?')));
       final framePath = call.messages.last.attachmentPaths!.single;
       expect(framePath, endsWith('frame.jpg'));
       expect(call.frameExistedDuringCall, isTrue);
@@ -289,6 +290,76 @@ void main() {
       expect(history.facts.single.languageCode, 'en');
     },
   );
+
+  test(
+    'frame-derived intent is stored, hidden, and rolled into the next request',
+    () async {
+      final fake = _FakeChatService()
+        ..enqueueReply(
+          'INTENT: estimate calories for a pastry\n'
+          'ANSWER: A medium croissant is about 230 kcal. It costs 3 euros.',
+        )
+        ..enqueueReply('INTENT: none\nANSWER: NO_CHANGE');
+      final history = _RecordingFactsHistory();
+      final container = _container(fake: fake, history: history);
+      addTearDown(container.dispose);
+      final notifier = container.read(continuousVideoProvider.notifier)
+        ..startSession();
+
+      expect(await _send(notifier), ContinuousVideoFrameOutcome.updated);
+      final state = container.read(continuousVideoProvider);
+      expect(state.caption, 'A medium croissant is about 230 kcal.');
+      expect(state.recentContext, hasLength(1));
+      expect(
+        state.recentContext.single.intent,
+        'estimate calories for a pastry',
+      );
+      expect(
+        state.recentContext.single.caption,
+        'A medium croissant is about 230 kcal.',
+      );
+      expect(history.facts.single.intent, 'estimate calories for a pastry');
+
+      expect(await _send(notifier), ContinuousVideoFrameOutcome.unchanged);
+      expect(history.facts, hasLength(1));
+      final secondUser = fake.calls[1].messages.last.content;
+      expect(secondUser, contains('Recent context (oldest to newest):'));
+      expect(
+        secondUser,
+        contains(
+          '1. INTENT: estimate calories for a pastry | ANSWER: A medium croissant is about 230 kcal.',
+        ),
+      );
+      expect(secondUser, contains('INTENT: none'));
+      expect(secondUser, contains('ANSWER: NO_CHANGE'));
+    },
+  );
+
+  test('rolling intent context keeps only the three newest answers', () async {
+    final fake = _FakeChatService();
+    for (var i = 1; i <= 5; i++) {
+      fake.enqueueReply('INTENT: need $i\nANSWER: Answer number $i.');
+    }
+    final history = _RecordingFactsHistory();
+    final container = _container(fake: fake, history: history);
+    addTearDown(container.dispose);
+    final notifier = container.read(continuousVideoProvider.notifier)
+      ..startSession();
+
+    for (var i = 1; i <= 5; i++) {
+      expect(await _send(notifier), ContinuousVideoFrameOutcome.updated);
+    }
+    final state = container.read(continuousVideoProvider);
+    expect(state.recentContext.map((item) => item.intent).toList(), [
+      'need 3',
+      'need 4',
+      'need 5',
+    ]);
+    final fifthUser = fake.calls[4].messages.last.content;
+    expect(fifthUser, contains('1. INTENT: need 2 | ANSWER: Answer number 2.'));
+    expect(fifthUser, contains('3. INTENT: need 4 | ANSWER: Answer number 4.'));
+    expect(fifthUser, isNot(contains('INTENT: need 1')));
+  });
 
   test(
     'NO_CHANGE keeps the caption and skips history, then sends previous caption',
@@ -312,9 +383,12 @@ void main() {
       final secondUser = fake.calls[1].messages.last.content;
       expect(
         secondUser,
-        contains('Previous caption: "A croissant is about 230 kcal."'),
+        contains(
+          '1. INTENT: not provided | ANSWER: A croissant is about 230 kcal.',
+        ),
       );
-      expect(secondUser, contains('reply with exactly NO_CHANGE'));
+      expect(secondUser, contains('INTENT: none'));
+      expect(secondUser, contains('ANSWER: NO_CHANGE'));
     },
   );
 
@@ -593,6 +667,7 @@ void main() {
     notifier.startSession();
     final state = container.read(continuousVideoProvider);
     expect(state.caption, isNull);
+    expect(state.recentContext, isEmpty);
     expect(state.error, isNull);
     expect(state.isAnalyzing, isFalse);
   });

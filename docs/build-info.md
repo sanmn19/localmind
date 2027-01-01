@@ -7,6 +7,15 @@ refuses to install a lower build number with "App not installed".
 
 <!-- BUILD INFO START -->
 
+## 1.8.39+2134 — 2026-12-31 23:31 PST
+- versionName: 1.8.39
+- build: 2134
+- branch: feat/continuous-video-intent
+- commit: ae759a0
+- apk: build/app/outputs/apk/release/app-arm64-v8a-release.apk (254.3 MB)
+- sha256: 1b0d4dfd30a80feb452f0bca5dd4ce47b871567da74bb94d0991d1cd5e68d204
+- device: sent to s-s23-ultra via Taildrop
+
 ## 1.8.38+2133 — 2026-12-31 18:33 PST
 - versionName: 1.8.38
 - build: 2133

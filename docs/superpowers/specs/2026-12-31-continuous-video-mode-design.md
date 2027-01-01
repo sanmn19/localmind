@@ -691,3 +691,18 @@ gen-l10n flow; `lib/l10n/untranslated.txt` records the new keys.
   model before claiming it works.
 - Camera preview cover math and plugin lifecycle are intentionally verified on
   the emulator rather than mocked in widget tests.
+
+## Revision 2027-01-01 — frame-derived intent first
+
+The first release produced accurate captions that too often merely described what was visible. The request framing ("What is this?") and the domain rules let vision models default to captioning, and the model only saw the previous caption, not the user's goal trajectory.
+
+This revision supersedes the **System prompt**, **Per-frame user message**, and **Notifier** result-handling sections above:
+
+- **Question:** the user message no longer asks "What is this?". It states that the user is pointing the camera at the frame and can already see it, and asks what they need to know that they cannot already see or easily work out.
+- **Intent derivation:** the system prompt requires the model to silently derive the user's need from the frame itself (focal element → implied task → what is visible already), then answer only the missing piece. No user-selected mode or hardcoded OCR/category detector is involved.
+- **Anti-caption contract:** never describe or list what is visible; never start with "This is", "I see", "It looks like", or "The image shows"; before answering, ask whether the user could already know the draft just by looking. Few-shot examples show the expected transformation for foreign text, same-language menu items, controls, plants, errors, and food.
+- **Structured output:** the model outputs exactly two fields:
+  `INTENT: <short free-form frame-derived need>` and `ANSWER: <one sentence or NO_CHANGE>`.
+  `continuous_video_reply.dart` parses these (tolerating markdown, bold labels, think blocks, and missing fields; plain sentences still fall back to an answer with a null intent). The caption shows only the sanitized answer. Structured no-change is `INTENT: none` / `ANSWER: NO_CHANGE`.
+- **Rolling intent context:** the notifier keeps the three most recent accepted `(intent, answer)` pairs in `ContinuousVideoState.recentContext` and sends them oldest-first with the next frame so the model can continue the user's goal (e.g. staying on "sugar content" for a label instead of re-identifying the bottle). `NO_CHANGE`, identical captions, and errors do not add context; `startSession` clears it and background/resume keeps it.
+- **Facts history:** `VideoFact` gains an optional `intent` field stored in the JSONL line. Older lines without `intent` still parse.

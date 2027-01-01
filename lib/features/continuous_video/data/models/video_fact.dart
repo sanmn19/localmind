@@ -10,6 +10,7 @@ class VideoFact {
     required this.serverId,
     required this.modelId,
     required this.source,
+    this.intent,
     this.tapX,
     this.tapY,
   });
@@ -20,6 +21,9 @@ class VideoFact {
   final String serverId;
   final String modelId;
   final VideoFactSource source;
+
+  /// The model's free-form, frame-derived intent for this caption.
+  final String? intent;
   final double? tapX;
   final double? tapY;
 
@@ -30,6 +34,7 @@ class VideoFact {
     'serverId': serverId,
     'modelId': modelId,
     'source': source.name,
+    if (intent != null && intent!.trim().isNotEmpty) 'intent': intent,
     if (tapX != null) 'tapX': tapX,
     if (tapY != null) 'tapY': tapY,
   };
@@ -58,6 +63,9 @@ class VideoFact {
       serverId: json['serverId'] as String? ?? '',
       modelId: json['modelId'] as String? ?? '',
       source: source,
+      intent: (json['intent'] as String?)?.trim().isEmpty == true
+          ? null
+          : (json['intent'] as String?),
       tapX: readDouble(json['tapX']),
       tapY: readDouble(json['tapY']),
     );
